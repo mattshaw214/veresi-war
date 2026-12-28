@@ -204,6 +204,50 @@ let fireQueued=false
 let mouseDownWorld=false
 let lastInputAt=0
 let labelPool=[]
+let pointerLocked=false
+
+function requestLock(){
+  const el=document.body
+  if(!el?.requestPointerLock||document.pointerLockElement===el)return
+  try{
+    const p=el.requestPointerLock({unadjustedMovement:true})
+    if(p?.catch){
+      p.catch(()=>{
+        try{Promise.resolve(el.requestPointerLock()).catch(()=>{})}catch{}
+      })
+    }
+  }catch{
+    try{Promise.resolve(el.requestPointerLock()).catch(()=>{})}catch{}
+  }
+}
+
+function releaseLock(){
+  if(document.pointerLockElement&&document.exitPointerLock){
+    try{document.exitPointerLock()}catch{}
+  }
+}
+
+function updateDriveHelp(){
+  const observing=currState?.driving==null&&spectateId!=null
+  const lockHint=pointerLocked
+    ?'Esc &nbsp; Unlock mouse'
+    :'<b style="color:var(--gold)">Click screen to lock mouse</b>'
+  $('driveHelp').innerHTML=observing
+    ?`OBSERVER &nbsp;·&nbsp; Mouse &nbsp; Orbit　·　Shift &nbsp; Zoom　·　N &nbsp; Next Tank　·　Tab &nbsp; Map　·　${lockHint}`
+    :`WASD &nbsp; Drive　·　Mouse &nbsp; Aim　·　Click/Space &nbsp; Fire　·　Shift &nbsp; Scope　·　${lockHint}`
+}
+
+document.addEventListener('pointerlockchange',()=>{
+  pointerLocked=!!document.pointerLockElement
+  $('wheel').classList.toggle('locked',pointerLocked)
+  lastPointer=null
+  updateDriveHelp()
+})
+document.addEventListener('pointerlockerror',()=>{
+  pointerLocked=false
+  $('wheel').classList.remove('locked')
+  updateDriveHelp()
+})
 
 // Toast helper
 function toast(msg,ms=3200){
@@ -360,10 +404,9 @@ function syncModeVisibility(){
   $('wheel').hidden=!in3D
   $('world').hidden=!in3D
   $('wheel').classList.toggle('observer',observing)
+  $('wheel').classList.toggle('locked',pointerLocked)
   $('nextObs').hidden=!observing
-  $('driveHelp').innerHTML=observing
-    ?'OBSERVER MODE &nbsp;·&nbsp; Mouse &nbsp; Orbit　·　Shift &nbsp; Zoom　·　N &nbsp; Next Tank　·　Tab &nbsp; Map'
-    :'WASD &nbsp; Drive　·　Mouse &nbsp; Aim　·　Click &nbsp; Fire　·　Shift &nbsp; Scope'
+  updateDriveHelp()
   if(in3D){
     if(driveId!==viewId){
       driveId=viewId
@@ -385,9 +428,7 @@ function syncModeVisibility(){
       zoomScope=false
       keys.clear()
       fireQueued=false
-      if(document.pointerLockElement===worldCanvas){
-        document.exitPointerLock?.()
-      }
+      releaseLock()
     }
   }
 }
@@ -451,6 +492,7 @@ function resetToHome(notifyServer=true){
   spectateId=null
   wasOut=false
   resultShownFor=null
+  releaseLock()
   $('map').classList.remove('eliminated')
   $('connecting').hidden=true
   if($('result').open)$('result').close()
@@ -983,6 +1025,7 @@ function startSpectate(id){
     :(mobiles.find(u=>selected.has(u.id))||mobiles[0])
   if(!chosen)return
   spectateId=chosen.id
+  requestLock()
   ensureDrive().catch(()=>{})
   syncModeVisibility()
   updateHUD()
@@ -1013,11 +1056,13 @@ function triggerDriveUnit(id){
   const targetId=id??currState.units.find(u=>u.team===seat.team&&u.kind!=='gun'&&(selected.size===0||selected.has(u.id)))?.id
   if(targetId==null)return
   placeMode=null
+  requestLock()
   ensureDrive().catch(()=>{})
   send({type:'drive',id:targetId})
 }
 
 function exitDrive(){
+  releaseLock()
   if(currState?.driving!=null){
     send({type:'drive',id:null})
   }else if(spectateId!=null){
@@ -1152,6 +1197,7 @@ function enableLightDismiss(dlg){
 }
 
 $('guide').addEventListener('click',()=>{
+  releaseLock()
   $('quit').hidden=!seat
   $('manual').showModal()
 })
@@ -1160,6 +1206,7 @@ enableLightDismiss($('manual'))
 
 function openInfoModal(){
   if(!currState||!seat)return
+  releaseLock()
   renderInfoModal()
   if(!$('info').open)$('info').showModal()
 }
@@ -1446,29 +1493,40 @@ worldCanvas.addEventListener('pointerdown',e=>{
   sfx.unlock()
   const observing=currState?.driving==null&&spectateId!=null
   if(currState?.driving==null&&!observing)return
+  const wasLocked=!!document.pointerLockElement
+  if(!wasLocked)requestLock()
   if(e.button===0){
-    if(!observing){
+    if(!observing&&wasLocked){
       mouseDownWorld=true
       fireQueued=true
       sendDriveInput(true)
-    }
-    if(document.pointerLockElement!==worldCanvas&&worldCanvas.requestPointerLock){
-      try{worldCanvas.requestPointerLock()}catch{}
+    }else if(!observing&&!wasLocked){
+      // First click re-locks aim immediately and still fires if user holds/clicks intentionally
+      mouseDownWorld=true
+      fireQueued=true
+      sendDriveInput(true)
     }
   }else if(e.button===2){
     zoomScope=!zoomScope
     updateHUD()
   }
 })
+worldCanvas.addEventListener('click',()=>{
+  const in3D=currState&&(currState.driving!=null||spectateId!=null)
+  if(in3D&&!document.pointerLockElement)requestLock()
+})
 window.addEventListener('pointerup',e=>{
   if(e.button===0)mouseDownWorld=false
 })
 window.addEventListener('mousemove',e=>{
   if(!currState||(currState.driving==null&&spectateId==null))return
-  const sens=zoomScope?0.0012:0.0028
-  if(document.pointerLockElement===worldCanvas){
-    aimYaw=delta(aimYaw-e.movementX*sens)
-    pitch=clamp(pitch-e.movementY*sens,-0.48,0.28)
+  const sens=zoomScope?0.0011:0.0024
+  if(document.pointerLockElement){
+    // Ignore occasional OS cursor-warp spikes right after lock/unlock
+    if(Math.abs(e.movementX)<300&&Math.abs(e.movementY)<300){
+      aimYaw=delta(aimYaw-e.movementX*sens)
+      pitch=clamp(pitch-e.movementY*sens,-0.48,0.28)
+    }
   }else if(e.target===worldCanvas){
     if(lastPointer){
       const dx=e.clientX-lastPointer.x,dy=e.clientY-lastPointer.y

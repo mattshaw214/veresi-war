@@ -136,6 +136,7 @@ kbd{font:600 12px Barlow;border-radius:3px;background:#d3d9bb20;padding:2px 5px;
 #return{right:var(--edge);bottom:var(--edge);position:absolute}
 #nextObs{right:calc(var(--edge) + 148px);bottom:var(--edge);position:absolute}
 #wheel.observer #reticle{display:none}
+#wheel.locked{cursor:none}
 #driveHelp{left:50%;bottom:var(--edge);transform:translateX(-50%);white-space:nowrap;font-size:14px}
 #labels,#reticle{pointer-events:none;position:absolute}
 #labels{inset:0;overflow:hidden}
