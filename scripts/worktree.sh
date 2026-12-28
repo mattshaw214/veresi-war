@@ -87,6 +87,9 @@ case "$cmd" in
     branch="feat/$slug"
     dir="$WT_BASE/$slug"
     if [ -d "$dir" ]; then
+      if [ -L "$dir/node_modules" ]; then
+        rm "$dir/node_modules"
+      fi
       if [ "$flag" = "--force" ]; then
         git -C "$ROOT" worktree remove --force "$dir"
       else
