@@ -879,9 +879,40 @@ function updateHUD(){
         const retSmall=$('reticle').querySelector('small')
         retSmall.textContent=u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY')
         $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
+        renderBallistics(u)
       }
     }
   }
+}
+
+// Render calibrated dotted ballistic drop stadia below the main reticle
+// Matches server gravity drop in game.mjs: rayY = y0 + tan(pitch)*d - 0.00018*d^2 -> angle = atan(0.00018*d)
+function renderBallistics(u){
+  const svg=$('ballistics')
+  if(!svg||!u)return
+  const h=window.innerHeight||900
+  const fov=zoomScope?16:55
+  const key=`${u.kind}:${fov}:${h}`
+  if(svg.dataset.key===key)return
+  svg.dataset.key=key
+  const f=(h/2)/Math.tan((fov*Math.PI/180)/2)
+  const maxRange=TYPES[u.kind].range
+  const maxY=Math.min(h*0.38,f*0.00018*maxRange)
+  const parts=[
+    `<line x1="0" y1="8" x2="0" y2="${maxY.toFixed(1)}" stroke="#fff6cf" stroke-opacity="0.72" stroke-width="1.5" stroke-dasharray="2.5 5.5" stroke-linecap="round"/>`
+  ]
+  for(let d=100;d<=maxRange;d+=100){
+    const y=f*0.00018*d
+    if(y>h*0.38)break
+    const major=zoomScope||d%200===0
+    const half=major?9:5
+    parts.push(`<line x1="${-half}" y1="${y.toFixed(1)}" x2="${half}" y2="${y.toFixed(1)}" stroke="#fff6cf" stroke-opacity="${major?0.9:0.65}" stroke-width="${major?1.6:1.2}" stroke-linecap="round"/>`)
+    parts.push(`<circle cx="0" cy="${y.toFixed(1)}" r="${major?2.1:1.6}" fill="#ffe88a"/>`)
+    if(major){
+      parts.push(`<text x="${half+6}" y="${(y+3.5).toFixed(1)}" fill="#fff6d6" fill-opacity="0.92" font-family="Barlow, sans-serif" font-size="11" font-weight="700">${d}m</text>`)
+    }
+  }
+  svg.innerHTML=parts.join('')
 }
 
 // Render detailed Logistics & Intel info pages
@@ -1748,6 +1779,10 @@ window.addEventListener('resize',()=>{
     map.fit(window.innerWidth>545?panelW:0)
   }
   if(drive)drive.resize()
+  if(currState?.driving!=null){
+    const u=currState.units.find(v=>v.id===currState.driving)
+    if(u)renderBallistics(u)
+  }
 })
 
 // Boot sequence

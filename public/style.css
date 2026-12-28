@@ -145,7 +145,7 @@ kbd{font:600 12px Barlow;border-radius:3px;background:#d3d9bb20;padding:2px 5px;
 #driver{left:var(--edge);bottom:var(--edge)}
 #return{right:var(--edge);bottom:var(--edge);position:absolute}
 #nextObs{right:calc(var(--edge) + 148px);bottom:var(--edge);position:absolute}
-#wheel.observer #reticle{display:none}
+#wheel.observer #reticle,#wheel.observer #ballistics{display:none}
 #wheel.locked{cursor:none}
 #driveHelp{left:50%;bottom:var(--edge);transform:translateX(-50%);white-space:nowrap;font-size:14px}
 #labels,#reticle{pointer-events:none;position:absolute}
@@ -155,7 +155,8 @@ kbd{font:600 12px Barlow;border-radius:3px;background:#d3d9bb20;padding:2px 5px;
 #reticle:after,#reticle:before{content:'';background:#fffadd;position:absolute;left:-9px;top:24px;width:20px;height:2px;box-shadow:0 1px 2px #222}
 #reticle:after{left:auto;right:-9px}
 #reticle b{width:5px;height:5px;background:#fff2ba;border-radius:50%;box-shadow:0 1px 4px #000}
-#reticle small{position:absolute;top:60px;left:50%;transform:translateX(-50%);white-space:nowrap;text-shadow:0 1px 4px black;color:white;font:700 14px Barlow}
+#reticle small{position:absolute;top:-26px;left:50%;transform:translateX(-50%);white-space:nowrap;text-shadow:0 1px 4px black;color:white;font:700 13px Barlow}
+#ballistics{position:absolute;left:50%;top:50%;width:1px;height:1px;overflow:visible;pointer-events:none;filter:drop-shadow(0 1px 2px #000d)}
 #radar{position:absolute;top:calc(var(--edge) + 58px);right:var(--edge);width:clamp(155px,17vw,235px);border:3px solid #222c26;box-shadow:0 2px 14px #0005;cursor:pointer}
 #result p{margin-bottom:25px}
 #info{max-width:min(92vw,680px);width:660px}
