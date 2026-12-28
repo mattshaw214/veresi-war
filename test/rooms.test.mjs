@@ -102,11 +102,15 @@ test('host transfer on leave, occupied port fallback, and LAN bind',{timeout:100
   const autoCoop=await guestSock.expect('lobby')
   assert.deepEqual(autoCoop.groups,[0,1,0])
 
-  // Guest cannot change mode; host can switch to any 2v1 matchup
+  // Guest cannot change mode; host switching to mode:'coop' ALWAYS pairs the 2 humans vs the 1 bot
   guestSock.say({type:'mode',groups:[0,0,1]})
   assert.ok((await guestSock.expect('error')).message)
-  hostSock.say({type:'mode',groups:[0,1,0]})
-  const coopLobby=await guestSock.expect('lobby',m=>m.groups?.[0]===m.groups?.[2])
+  hostSock.say({type:'mode',mode:'ffa'})
+  const ffaLobby=await guestSock.expect('lobby',m=>new Set(m.groups).size===3)
+  assert.deepEqual(ffaLobby.groups,[0,1,2])
+  // Even if client passes stale groups [0,0,1], mode:'coop' authoritatively pairs humans 0 & 2 vs bot 1
+  hostSock.say({type:'mode',mode:'coop',groups:[0,0,1]})
+  const coopLobby=await guestSock.expect('lobby',m=>m.groups?.[0]===m.groups?.[2]&&m.groups?.[1]!==m.groups?.[0])
   assert.deepEqual(coopLobby.groups,[0,1,0])
 
   // Host leaves -> host transfers to team 2

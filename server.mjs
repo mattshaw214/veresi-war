@@ -91,6 +91,14 @@ export async function startServer({port=8745,lan=false}={}){
   function lobby(r){
     for(const s of r.seats)if(s?.socket)send(s.socket,{type:'lobby',host:r.host,code:r.code,seats:r.seats.map(v=>!!v?.socket),groups:r.groups})
   }
+  function autoPairCoop(r){
+    if(r.game||new Set(r.groups).size!==2)return
+    const humans=[0,1,2].filter(i=>r.seats[i]?.socket)
+    if(humans.length===2){
+      const bot=[0,1,2].find(i=>!r.seats[i]?.socket)
+      if(bot!==undefined)r.groups=[0,1,2].map(i=>i===bot?1:0)
+    }
+  }
   function pushState(r){
     for(const [team,s] of r.seats.entries())if(s?.socket){
       send(s.socket,{type:'state',state:r.game.snapshot(team),host:r.host,connected:r.seats.map(v=>!!v?.socket)})
@@ -158,6 +166,7 @@ export async function startServer({port=8745,lan=false}={}){
             if(room.game)room.game.sides[team].bot=false
             if(room.host<0||!room.seats[room.host])room.host=team
             room.empty=null
+            autoPairCoop(room)
             welcome();return
           }
           if(existing.game)return err('This battle is already underway.')
@@ -169,13 +178,7 @@ export async function startServer({port=8745,lan=false}={}){
         room.empty=null
         room.seats[team]={socket,token:randomBytes(20).toString('hex')}
         // In a 2v1 Co-op lobby, automatically pair 2 human players together against the 1 bot
-        if(!room.game&&new Set(room.groups).size===2){
-          const humans=[0,1,2].filter(i=>room.seats[i]?.socket)
-          if(humans.length===2){
-            const bot=[0,1,2].find(i=>!room.seats[i]?.socket)
-            if(bot!==undefined)room.groups=[0,1,2].map(i=>i===bot?1:0)
-          }
-        }
+        autoPairCoop(room)
         welcome()
         if(room.solo)start(room)
         return
@@ -184,8 +187,23 @@ export async function startServer({port=8745,lan=false}={}){
       if(m.type==='mode'){
         if(team!==room.host)return err('Only the host can change match mode.')
         if(room.game&&room.game.winner===null)return err('Cannot change teams mid-battle.')
-        if(!validGroups(m.groups))return err('Invalid team setup.')
-        room.groups=[...m.groups]
+        if(m.mode==='ffa'){
+          room.groups=[0,1,2]
+        }else if(m.mode==='coop'){
+          const humans=[0,1,2].filter(i=>room.seats[i]?.socket)
+          if(humans.length===2){
+            const bot=[0,1,2].find(i=>!room.seats[i]?.socket)
+            room.groups=[0,1,2].map(i=>i===bot?1:0)
+          }else if(validGroups(m.groups)&&new Set(m.groups).size===2){
+            room.groups=[...m.groups]
+          }else{
+            const solo=(team+2)%3
+            room.groups=[0,1,2].map(i=>i===solo?1:0)
+          }
+        }else{
+          if(!validGroups(m.groups))return err('Invalid team setup.')
+          room.groups=[...m.groups]
+        }
         lobby(room)
       }else if(m.type==='start'){
         if(team!==room.host)return err('Only the host can start the match.')

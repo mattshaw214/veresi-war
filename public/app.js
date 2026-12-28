@@ -414,11 +414,12 @@ function renderLobby(){
   }
   const hint=$('modeHint')
   if(coop){
-    const allies=[0,1,2].filter(i=>i!==soloIdx).map(i=>BASES[i].name).join(' & ')
-    const soloName=BASES[soloIdx].name+(lobbySeats[soloIdx]?'':' (Bot)')
+    const labelFor=i=>BASES[i].name+(i===seat.team?' (You)':lobbySeats[i]?' (Player)':' (Bot)')
+    const allies=[0,1,2].filter(i=>i!==soloIdx).map(labelFor).join(' & ')
+    const soloName=labelFor(soloIdx)
     hint.hidden=false
     hint.textContent=isHost
-      ?`${allies} vs ${soloName} · Click any badge to switch the solo side.`
+      ?`${allies} vs ${soloName} · Click any badge to swap teams.`
       :`${allies} vs ${soloName}`
   }else{
     hint.hidden=true
@@ -429,7 +430,7 @@ function renderLobby(){
       ?(i===seat.host?'You · Host':'You')
       :human?(i===seat.host?'Host':'Ready'):'Bot'
     const pill=coop
-      ?`<button type="button" class="ally-pill ${i===soloIdx?'solo':'ally'}" data-solo="${i}"${isHost?'':' disabled'} title="${isHost?'Click to make this village the solo side (2v1)':'Team assignment'}">${i===soloIdx?'Solo (1)':'Allied (2)'}</button>`
+      ?`<button type="button" class="ally-pill ${i===soloIdx?'solo':'ally'}" data-solo="${i}"${isHost?'':' disabled'} title="${isHost?'Click to swap this village between Allied (2) and Solo (1)':'Team assignment'}">${i===soloIdx?'Solo (1)':'Allied (2)'}</button>`
       :''
     return `<div class="player">${shield(i)}<span>${b.name}</span>${pill}<small>${tag}</small></div>`
   }).join('')
@@ -1362,14 +1363,22 @@ $('coopEnemy').addEventListener('change',e=>{
 $('lobbyMode').addEventListener('click',e=>{
   const btn=e.target.closest('[data-mode]')
   if(!btn||btn.disabled||!seat||seat.team!==seat.host)return
-  const nextGroups=btn.dataset.mode==='coop'?defaultCoopGroups(seat.team,lobbySeats):[0,1,2]
-  send({type:'mode',groups:nextGroups})
+  const mode=btn.dataset.mode==='coop'?'coop':'ffa'
+  const nextGroups=mode==='coop'?defaultCoopGroups(seat.team,lobbySeats):[0,1,2]
+  send({type:'mode',mode,groups:nextGroups})
 })
 
 $('roster').addEventListener('click',e=>{
   const btn=e.target.closest('[data-solo]')
   if(!btn||btn.disabled||!seat||seat.team!==seat.host)return
-  send({type:'mode',groups:groupsWithSolo(Number(btn.dataset.solo))})
+  const clicked=Number(btn.dataset.solo)
+  const curSolo=soloIndexInGroups(lobbyGroups)
+  let nextSolo=clicked
+  if(clicked===curSolo){
+    const bot=[0,1,2].find(i=>i!==clicked&&!lobbySeats[i])
+    nextSolo=bot??((clicked+1)%3)
+  }
+  send({type:'mode',groups:groupsWithSolo(nextSolo)})
 })
 
 $('solo').addEventListener('click',()=>{
@@ -1942,12 +1951,15 @@ updateHomeView()
 requestAnimationFrame(frame)
 
 const saved=loadSeat()
-const roomParam=new URLSearchParams(location.search).get('room')
-if(saved?.code&&saved?.token){
+const roomParam=new URLSearchParams(location.search).get('room')?.trim().toUpperCase()||null
+if(roomParam&&saved?.code!==roomParam){
+  clearSeat()
+  send({type:'inspect',code:roomParam})
+}else if(saved?.code&&saved?.token){
   resuming=true
   send({type:'resume',code:saved.code,token:saved.token})
 }else if(roomParam){
-  send({type:'inspect',code:roomParam.trim().toUpperCase()})
+  send({type:'inspect',code:roomParam})
 }else{
   connectWS()
 }
