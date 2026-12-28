@@ -1,5 +1,5 @@
 import {BASES,SIZE,clamp,distance,height} from './world.js'
-import {TYPES,ECON,LIMIT,GUN_LIMIT} from './rules.js'
+import {TYPES,ECON,LIMIT,GUN_LIMIT,BOMB,DRONE} from './rules.js'
 import {icon,shield,vehicle} from './art.js'
 import {MapView} from './map.js'
 import {Drive} from './drive.js'
@@ -106,20 +106,46 @@ class Sound{
           crumb.connect(bp).connect(cg).connect(ctx.destination);crumb.start(at)
         }
       }else{
-        // Ground / armor detonation ('boom' or 'hit')
+        // Layered 4-part ground / armor detonation ('boom' or 'hit')
         const big=kind==='boom'
-        const dur=big?0.95:0.42
-        const src=makeNoise(dur,big?0.32:0.22)
+        const dur=big?1.15:0.48
+        // 1. Short high crack transient
+        const crack=makeNoise(big?0.09:0.06,0.14)
+        const chp=ctx.createBiquadFilter();chp.type='bandpass';chp.frequency.setValueAtTime(big?2200:2500,t);chp.Q.value=0.8
+        const cg=ctx.createGain();cg.gain.setValueAtTime(gain*(big?1.4:0.95)*boost,t);cg.gain.exponentialRampToValueAtTime(0.001,t+(big?0.09:0.06))
+        crack.connect(chp).connect(shaper).connect(cg).connect(ctx.destination);crack.start(t)
+
+        // 2. Mid-band body with downward low-pass sweep
+        const src=makeNoise(dur,big?0.34:0.24)
         const lp=ctx.createBiquadFilter();lp.type='lowpass'
-        lp.frequency.setValueAtTime(big?880:1150,t);lp.frequency.exponentialRampToValueAtTime(140,t+dur)
-        const g=ctx.createGain();g.gain.setValueAtTime(gain*(big?1.5:0.95)*boost,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur)
+        lp.frequency.setValueAtTime(big?1050:1250,t);lp.frequency.exponentialRampToValueAtTime(110,t+dur)
+        const g=ctx.createGain();g.gain.setValueAtTime(gain*(big?1.6:1.0)*boost,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur)
         src.connect(lp).connect(shaper).connect(g).connect(ctx.destination);src.start(t)
 
+        // 3. Sub-bass drop
         const osc=ctx.createOscillator(),og=ctx.createGain()
         osc.type='triangle'
-        osc.frequency.setValueAtTime(big?115:140,t);osc.frequency.exponentialRampToValueAtTime(25,t+(big?0.52:0.24))
-        og.gain.setValueAtTime(gain*(big?1.35:0.85)*boost,t);og.gain.exponentialRampToValueAtTime(0.001,t+(big?0.55:0.26))
-        osc.connect(shaper).connect(og).connect(ctx.destination);osc.start(t);osc.stop(t+0.58)
+        osc.frequency.setValueAtTime(big?130:145,t);osc.frequency.exponentialRampToValueAtTime(24,t+(big?0.58:0.26))
+        og.gain.setValueAtTime(gain*(big?1.5:0.9)*boost,t);og.gain.exponentialRampToValueAtTime(0.001,t+(big?0.62:0.28))
+        osc.connect(shaper).connect(og).connect(ctx.destination);osc.start(t);osc.stop(t+(big?0.65:0.3))
+
+        // 4. Debris / rumble tail
+        const tailDur=big?0.85:0.32
+        const tailAt=t+(big?0.12:0.06)
+        const tail=makeNoise(tailDur,0.42)
+        const tbp=ctx.createBiquadFilter();tbp.type='bandpass';tbp.frequency.setValueAtTime(big?340:460,tailAt);tbp.Q.value=0.9
+        const tg=ctx.createGain();tg.gain.setValueAtTime(gain*(big?0.8:0.42)*boost,tailAt);tg.gain.exponentialRampToValueAtTime(0.001,tailAt+tailDur)
+        tail.connect(tbp).connect(tg).connect(ctx.destination);tail.start(tailAt)
+      }
+    }else if(kind==='pickup'){
+      for(const [i,f] of [659.25,987.77,1318.51].entries()){
+        const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
+        osc.type='sine'
+        osc.frequency.setValueAtTime(f,t+i*0.045)
+        g.gain.setValueAtTime(gain*0.42,t+i*0.045)
+        g.gain.exponentialRampToValueAtTime(0.001,t+i*0.045+0.18)
+        osc.connect(g).connect(this.ctx.destination)
+        osc.start(t+i*0.045);osc.stop(t+i*0.045+0.2)
       }
     }else if(kind==='warning'){
       for(let i=0;i<2;i++){
@@ -216,6 +242,9 @@ let groundCanvas=null
 let driveId=null
 let spectateId=null
 let wasOut=false
+let wasFlying=false
+let lastBombs=0
+let lastDroneAmmo=0
 let aimYaw=0
 let pitch=-0.08
 let zoomScope=false
@@ -249,12 +278,15 @@ function releaseLock(){
 
 function updateDriveHelp(){
   const observing=currState?.driving==null&&spectateId!=null
+  const flying=!!currState?.flying
   const lockHint=pointerLocked
     ?'Esc &nbsp; Unlock mouse'
     :'<b style="color:var(--gold)">Click screen to lock mouse</b>'
   $('driveHelp').innerHTML=observing
     ?`OBSERVER &nbsp;·&nbsp; Mouse &nbsp; Orbit　·　Shift &nbsp; Zoom　·　N &nbsp; Next Tank　·　Tab &nbsp; Map　·　${lockHint}`
-    :`WASD &nbsp; Drive　·　Mouse &nbsp; Aim　·　Click/Space &nbsp; Fire　·　Shift &nbsp; Scope　·　${lockHint}`
+    :flying
+      ?`DRONE &nbsp;·&nbsp; WASD &nbsp; Fly/Strafe　·　Mouse &nbsp; Aim &amp; Dive　·　G / Tab &nbsp; Recall　·　${lockHint}`
+      :`WASD &nbsp; Drive　·　Mouse &nbsp; Aim　·　Click/Space &nbsp; Fire　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
 }
 
 document.addEventListener('pointerlockchange',()=>{
@@ -457,13 +489,32 @@ function syncModeVisibility(){
   const viewId=currState?.driving??(myOut?spectateId:null)
   const in3D=viewId!=null
   const observing=currState?.driving==null&&spectateId!=null
+  const flying=!!currState?.flying&&!observing
   $('command').hidden=in3D
   $('map').hidden=in3D
   $('wheel').hidden=!in3D
   $('world').hidden=!in3D
   $('wheel').classList.toggle('observer',observing)
+  $('wheel').classList.toggle('flying',flying)
   $('wheel').classList.toggle('locked',pointerLocked)
   $('nextObs').hidden=!observing
+  $('arsenal').hidden=!in3D||observing
+  $('droneReticle').hidden=!flying
+  $('return').innerHTML=flying
+    ?`${icon('chevron')}Recall drone <kbd>Tab</kbd>`
+    :`${icon('map')}Map <kbd>Tab</kbd>`
+  if(flying&&!wasFlying){
+    const d=seat?(currState.drones||[]).find(v=>v.team===seat.team):null
+    if(d){aimYaw=d.yaw;pitch=d.pitch}
+    zoomScope=false
+    mouseDownWorld=false
+    fireQueued=false
+  }else if(!flying&&wasFlying&&currState?.driving!=null){
+    const u=currState.units.find(v=>v.id===currState.driving)
+    if(u){aimYaw=u.turret;pitch=-0.08}
+    zoomScope=false
+  }
+  wasFlying=flying
   updateDriveHelp()
   if(in3D){
     if(driveId!==viewId){
@@ -622,12 +673,16 @@ function handleMessage(m){
     seat.host=m.host
     connectedSeats=m.connected||[false,false,false]
     // Reset interpolation on rematch
-    if(!currState||m.state.time<prevTime){
+    const isFresh=!currState||m.state.time<prevTime
+    if(isFresh){
       prevState=m.state
       selected.clear()
       placeMode=null
       spectateId=null
       wasOut=false
+      wasFlying=false
+      lastBombs=m.state.bombs??0
+      lastDroneAmmo=m.state.droneAmmo??0
       resultShownFor=null
       $('map').classList.remove('eliminated')
       if($('result').open)$('result').close()
@@ -636,6 +691,12 @@ function handleMessage(m){
     }
     currState=m.state
     stateAt=performance.now()
+
+    if(!isFresh&&((currState.bombs??0)>lastBombs||(currState.droneAmmo??0)>lastDroneAmmo)){
+      sfx.play('pickup',0.24)
+    }
+    lastBombs=currState.bombs??0
+    lastDroneAmmo=currState.droneAmmo??0
 
     const mySide=currState.sides[seat.team]
     if(mySide?.out&&!wasOut){
@@ -663,9 +724,10 @@ function handleMessage(m){
     updateHUD()
 
     // SFX
-    const focus=driveId!=null
+    const myDrone=currState.flying?(currState.drones||[]).find(d=>d.team===seat.team):null
+    const focus=myDrone||(driveId!=null
       ?currState.units.find(u=>u.id===driveId)
-      :{x:map.cx,z:map.cz}
+      :{x:map.cx,z:map.cz})
     sfx.syncEffects(currState,focus)
 
     // Victory / defeat dialog
@@ -900,15 +962,31 @@ function updateHUD(){
   if(active3D!=null){
     const u=currState.units.find(v=>v.id===active3D)
     const observing=currState.driving==null&&spectateId!=null
+    const flying=!!currState.flying&&!observing
+    const myDrone=flying?(currState.drones||[]).find(d=>d.team===team):null
     if(u){
       const kmh=Math.round(Math.abs(u.speed)*3.6)
       $('driver').innerHTML=observing
         ?`${shield(u.team)}<div><h2>OBSERVER · ${BASES[u.team].name} ${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h · Read-only</small></div>`
-        :`${shield(team)}<div><h2>${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h · ${u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready'}</small></div>`
+        :flying&&myDrone
+          ?`${shield(team)}<div><h2>KAMIKAZE DRONE</h2><small>Alt ${Math.max(4,Math.round(myDrone.y-height(myDrone.x,myDrone.z)))}m · ${Math.max(0,myDrone.left??0).toFixed(1)}s left · Tank HP ${u.hp}/${u.maxHp}</small></div>`
+          :`${shield(team)}<div><h2>${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h · ${u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready'}</small></div>`
       if(!observing){
-        const retSmall=$('reticle').querySelector('small')
-        retSmall.textContent=u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY')
-        $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
+        const bombs=currState.bombs??0
+        const bombCd=currState.bombCooldown??0
+        const droneAmmo=currState.droneAmmo??0
+        const bombNote=bombCd>0?`<span class="cd">${Math.ceil(bombCd)}s</span>`:''
+        const droneNote=flying&&myDrone?`<span class="live">${Math.max(0,myDrone.left??0).toFixed(1)}s</span>`:''
+        $('arsenal').innerHTML=
+          `<span class="item${bombs===0?' empty':''}"><i class="dot bomb"></i>Bombs ${bombs}/${BOMB.cap} <kbd>F</kbd>${bombNote}</span>`+
+          `<span class="item${droneAmmo===0&&!flying?' empty':''}"><i class="dot drone"></i>Drones ${droneAmmo}/${DRONE.cap} <kbd>G</kbd>${droneNote}</span>`
+        if(flying&&myDrone){
+          $('droneReticle').querySelector('small').textContent=`${Math.max(0,myDrone.left??0).toFixed(1)}s`
+        }else{
+          const retSmall=$('reticle').querySelector('small')
+          retSmall.textContent=u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY')
+          $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
+        }
       }
     }
   }
@@ -919,7 +997,7 @@ function updateHUD(){
 function renderBallistics(impact){
   const svg=$('ballistics')
   if(!svg)return
-  if(!impact||currState?.driving==null){
+  if(!impact||currState?.driving==null||currState?.flying){
     if(svg.innerHTML)svg.innerHTML=''
     return
   }
@@ -1066,10 +1144,25 @@ function buildInterpolatedState(now){
       turret:lerpAngle(p.turret,u.turret,alpha)
     }
   })
+  const prevDroneByTeam=new Map((prevState.drones||[]).map(d=>[d.team,d]))
+  const drones=(currState.drones||[]).map(d=>{
+    const p=prevDroneByTeam.get(d.team)
+    if(!p)return d
+    return {
+      ...d,
+      x:p.x+(d.x-p.x)*alpha,
+      y:p.y+(d.y-p.y)*alpha,
+      z:p.z+(d.z-p.z)*alpha,
+      yaw:lerpAngle(p.yaw,d.yaw,alpha),
+      pitch:p.pitch+(d.pitch-p.pitch)*alpha,
+      ...(d.left!=null&&p.left!=null?{left:p.left+(d.left-p.left)*alpha}:{})
+    }
+  })
   return {
     ...currState,
     time:prevState.time+(currState.time-prevState.time)*alpha,
-    units
+    units,
+    drones
   }
 }
 
@@ -1113,6 +1206,12 @@ function sendDriveInput(force=false){
   if(!force&&now-lastInputAt<48)return
   lastInputAt=now
   const throttle=(keys.has('KeyW')||keys.has('ArrowUp')?1:0)-(keys.has('KeyS')||keys.has('ArrowDown')?1:0)
+  if(currState.flying){
+    const strafe=(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0)
+    fireQueued=false
+    send({type:'droneInput',aim:aimYaw,pitch,throttle,strafe})
+    return
+  }
   const turn=(keys.has('KeyA')||keys.has('ArrowLeft')?1:0)-(keys.has('KeyD')||keys.has('ArrowRight')?1:0)
   const fire=fireQueued||mouseDownWorld||keys.has('Space')
   fireQueued=false
@@ -1181,9 +1280,9 @@ function frame(now){
   if(screen==='battle'&&interpState&&active3D!=null){
     if(interpState.driving!=null)sendDriveInput(false)
     if(drive){
-      const labels=drive.render(interpState,active3D,aimYaw,pitch,zoomScope)
+      const labels=drive.render(interpState,active3D,aimYaw,pitch,zoomScope,seat?.team??null)
       renderDriveLabels(labels,interpState)
-      renderBallistics(interpState.driving!=null?drive.lastImpact:null)
+      renderBallistics(interpState.driving!=null&&!interpState.flying?drive.lastImpact:null)
     }
     map.renderRadar(radarCanvas,interpState,seat.team,active3D,aimYaw)
   }else{
@@ -1396,7 +1495,10 @@ $('stop').addEventListener('click',()=>{
 })
 
 $('drive').addEventListener('click',()=>triggerDriveUnit(null))
-$('return').addEventListener('click',exitDrive)
+$('return').addEventListener('click',()=>{
+  if(currState?.flying)send({type:'drone'})
+  else exitDrive()
+})
 $('nextObs').addEventListener('click',nextSpectate)
 
 $('spawnSelect').addEventListener('change',e=>{
@@ -1652,12 +1754,12 @@ window.addEventListener('pointerdown',e=>{
   sfx.unlock()
   if(!locked)requestLock()
   if(e.button===0){
-    if(!observing){
+    if(!observing&&!currState.flying){
       mouseDownWorld=true
       fireQueued=true
       sendDriveInput(true)
     }
-  }else if(e.button===2){
+  }else if(e.button===2&&!currState.flying){
     zoomScope=!zoomScope
     updateHUD()
   }
@@ -1672,18 +1774,20 @@ window.addEventListener('pointerup',e=>{
 window.addEventListener('mousemove',e=>{
   if(!currState||(currState.driving==null&&spectateId==null))return
   const sens=zoomScope?0.0011:0.0024
+  const pMin=currState.flying?DRONE.pitchMin:-0.48
+  const pMax=currState.flying?DRONE.pitchMax:0.28
   if(document.pointerLockElement){
     // Ignore occasional OS cursor-warp spikes right after lock/unlock
     if(Math.abs(e.movementX)<300&&Math.abs(e.movementY)<300){
       aimYaw=delta(aimYaw-e.movementX*sens)
-      pitch=clamp(pitch-e.movementY*sens,-0.48,0.28)
+      pitch=clamp(pitch-e.movementY*sens,pMin,pMax)
     }
   }else if(e.target===worldCanvas){
     if(lastPointer){
       const dx=e.clientX-lastPointer.x,dy=e.clientY-lastPointer.y
       if(Math.abs(dx)<120&&Math.abs(dy)<120){
         aimYaw=delta(aimYaw-dx*sens)
-        pitch=clamp(pitch-dy*sens,-0.48,0.28)
+        pitch=clamp(pitch-dy*sens,pMin,pMax)
       }
     }
     lastPointer={x:e.clientX,y:e.clientY}
@@ -1708,7 +1812,8 @@ window.addEventListener('keydown',e=>{
     const myOut=!!currState.sides[seat.team]?.out
     if(e.code==='Tab'){
       e.preventDefault()
-      if(currState.driving!=null||spectateId!=null)exitDrive()
+      if(currState.flying)send({type:'drone'})
+      else if(currState.driving!=null||spectateId!=null)exitDrive()
       else triggerDriveUnit(null)
       return
     }
@@ -1730,14 +1835,24 @@ window.addEventListener('keydown',e=>{
       return
     }
     if(currState.driving!=null){
-      if(e.code==='Space'){
+      if(e.code==='KeyF'&&!e.repeat){
+        e.preventDefault()
+        if(!currState.flying)send({type:'bomb'})
+        return
+      }
+      if(e.code==='KeyG'&&!e.repeat){
+        e.preventDefault()
+        send({type:'drone'})
+        return
+      }
+      if(e.code==='Space'&&!currState.flying){
         e.preventDefault()
         fireQueued=true
         keys.add(e.code)
         sendDriveInput(true)
         return
       }
-      if(e.code==='ShiftLeft'||e.code==='ShiftRight'){
+      if((e.code==='ShiftLeft'||e.code==='ShiftRight')&&!currState.flying){
         zoomScope=true
         updateHUD()
         return

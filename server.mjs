@@ -191,7 +191,7 @@ export async function startServer({port=8745,lan=false}={}){
         if(team!==room.host)return err('Only the host can start the match.')
         if(room.game&&room.game.winner===null)return err('Battle already underway.')
         start(room)
-      }else if(room.game&&!room.game.command(team,m)&&m.type!=='input'){
+      }else if(room.game&&!room.game.command(team,m)&&!['input','droneInput','bomb','drone'].includes(m.type)){
         err(m.type==='build'?'Cannot build here. Check supply, unit limits and placement.':'Order unavailable.')
       }
     })
@@ -205,8 +205,10 @@ export async function startServer({port=8745,lan=false}={}){
         continue
       }
       for(const [i,s] of room.seats.entries())if(s?.gone&&Date.now()-s.gone>20000){
-        if(room.game)room.game.sides[i].bot=true
-        else room.seats[i]=null
+        if(room.game){
+          room.game.command(i,{type:'drive',id:null})
+          room.game.sides[i].bot=true
+        }else room.seats[i]=null
         if(room.host===i)room.host=room.seats.findIndex(v=>v?.socket)
         if(!room.game)lobby(room)
       }

@@ -274,6 +274,28 @@ export class Drive {
     this.effects=new BattleEffects(this.scene)
     this.actors=new Map()
     this.geometry=new Map()
+    this.pickups=new Map()
+    this.drones=new Map()
+    this.pickupAssets={
+      coreGeo:new T.OctahedronGeometry(1.75,0),
+      ringGeo:new T.TorusGeometry(2.65,0.22,8,24),
+      beamGeo:new T.CylinderGeometry(0.16,0.95,14,10,1,true),
+      bombMat:new T.MeshStandardMaterial({color:0xffb830,emissive:0xd95810,emissiveIntensity:0.85,roughness:0.3,metalness:0.45}),
+      bombRingMat:new T.MeshBasicMaterial({color:0xffe478,transparent:true,opacity:0.88}),
+      bombBeamMat:new T.MeshBasicMaterial({color:0xff9d2e,transparent:true,opacity:0.18,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending}),
+      droneMat:new T.MeshStandardMaterial({color:0x4ce2ff,emissive:0x1088b8,emissiveIntensity:0.85,roughness:0.25,metalness:0.5}),
+      droneRingMat:new T.MeshBasicMaterial({color:0xa8f5ff,transparent:true,opacity:0.88}),
+      droneBeamMat:new T.MeshBasicMaterial({color:0x49d4ff,transparent:true,opacity:0.18,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending})
+    }
+    this.droneAssets={
+      bodyGeo:new T.BoxGeometry(1.5,0.45,2.4),
+      wingGeo:new T.BoxGeometry(3.4,0.14,0.6),
+      rotorGeo:new T.CircleGeometry(0.85,12),
+      noseGeo:new T.SphereGeometry(0.28,10,8),
+      rotorMat:new T.MeshBasicMaterial({color:0xdff7ff,transparent:true,opacity:0.42,side:T.DoubleSide,depthWrite:false}),
+      noseMat:new T.MeshBasicMaterial({color:0xfff078})
+    }
+    this.droneAssets.rotorGeo.rotateX(-Math.PI/2)
     this.shoe=shoeModel()
     this.armor=new T.MeshStandardMaterial({vertexColors:true,metalness:.245,roughness:.693})
     this.resize()
@@ -343,16 +365,86 @@ export class Drive {
     barrel.rotation.x=own?clamp(slope-pitch-.03,-.33,.115):-.017
     this.effects.exhaust(u,body,scale,state.time,detail)
   }
-  render(state,id,aimYaw,pitch=-.08,zoom=false) {
+  syncPickups(state) {
+    const seen=new Set()
+    for(const tok of state.pickups||[]) {
+      seen.add(tok.id)
+      let g=this.pickups.get(tok.id)
+      if(!g) {
+        g=new T.Group()
+        const isBomb=tok.kind==='bomb'
+        const core=new T.Mesh(this.pickupAssets.coreGeo,isBomb?this.pickupAssets.bombMat:this.pickupAssets.droneMat)
+        const ring=new T.Mesh(this.pickupAssets.ringGeo,isBomb?this.pickupAssets.bombRingMat:this.pickupAssets.droneRingMat)
+        ring.rotation.x=Math.PI/2
+        const beam=new T.Mesh(this.pickupAssets.beamGeo,isBomb?this.pickupAssets.bombBeamMat:this.pickupAssets.droneBeamMat)
+        beam.position.y=6.5
+        g.add(core,ring,beam)
+        g.userData={core,ring}
+        this.scene.add(g)
+        this.pickups.set(tok.id,g)
+      }
+      const gy=surfaceHeight(tok.x,tok.z,state.craters)
+      const bob=Math.sin(state.time*3.2+tok.id)*0.65
+      g.position.set(tok.x,gy+2.8+bob,tok.z)
+      g.userData.core.rotation.y=state.time*2.1+tok.id
+      g.userData.core.rotation.x=state.time*0.9
+      g.userData.ring.rotation.z=-state.time*2.6
+    }
+    for(const [id,g] of this.pickups) {
+      if(!seen.has(id)) {
+        this.scene.remove(g)
+        this.pickups.delete(id)
+      }
+    }
+  }
+  syncDrones(state) {
+    const seen=new Set()
+    for(const d of state.drones||[]) {
+      seen.add(d.team)
+      let g=this.drones.get(d.team)
+      if(!g) {
+        g=new T.Group()
+        const hullMat=new T.MeshStandardMaterial({color:BASES[d.team].color,roughness:0.4,metalness:0.35})
+        const body=new T.Mesh(this.droneAssets.bodyGeo,hullMat)
+        const wings=new T.Mesh(this.droneAssets.wingGeo,hullMat)
+        const nose=new T.Mesh(this.droneAssets.noseGeo,this.droneAssets.noseMat)
+        nose.position.set(0,0.05,1.25)
+        const rotors=[]
+        for(const [rx,rz] of [[-1.55,0.75],[1.55,0.75],[-1.55,-0.75],[1.55,-0.75]]) {
+          const r=new T.Mesh(this.droneAssets.rotorGeo,this.droneAssets.rotorMat)
+          r.position.set(rx,0.34,rz)
+          g.add(r)
+          rotors.push(r)
+        }
+        g.add(body,wings,nose)
+        g.userData={rotors}
+        this.scene.add(g)
+        this.drones.set(d.team,g)
+      }
+      g.position.set(d.x,d.y,d.z)
+      g.rotation.set(-d.pitch,d.yaw,0,'YXZ')
+      for(const r of g.userData.rotors)r.rotation.y=state.time*28
+    }
+    for(const [team,g] of this.drones) {
+      if(!seen.has(team)) {
+        this.scene.remove(g)
+        this.drones.delete(team)
+      }
+    }
+  }
+  render(state,id,aimYaw,pitch=-.08,zoom=false,myTeam=null) {
     const u=state.units.find(v=>v.id===id)
-    if(!u)return []
+    const myDrone=state.flying&&myTeam!=null?(state.drones||[]).find(d=>d.team===myTeam):null
+    const focus=myDrone||u
+    if(!focus)return []
     if(this.width===1||this.height===1)this.resize()
     const {camera}=this
-    if(camera.fov!==(zoom?16:55)) {
-      camera.fov=zoom?16:55
+    const targetFov=myDrone?66:(zoom?16:55)
+    if(camera.fov!==targetFov) {
+      camera.fov=targetFov
       camera.updateProjectionMatrix()
     }
-    const shot=state.effects.find(e=>nearShot(e,u,state.time))
+    const shot=!myDrone&&u?state.effects.find(e=>nearShot(e,u,state.time)):null
     const kick=shot?clamp(1-(state.time-shot.at)/.34,0,1)**2:0
     // Dynamic proximity camera shake from cannon recoil + nearby shell impacts & building collapses
     let shake=kick*(zoom?0.008:0.018)
@@ -360,23 +452,34 @@ export class Drive {
       if(e.type!=='boom'&&e.type!=='collapse'&&e.type!=='hit')continue
       const age=state.time-e.at
       if(age<0||age>0.7)continue
-      const d=Math.sqrt(sqDist(u,e))
+      const d=Math.sqrt(sqDist(focus,e))
       if(d>240)continue
       const mag=(e.type==='collapse'?0.032:e.type==='boom'?0.026:0.014)*(1-age/0.7)/(1+d/38)
       shake+=mag
     }
-    const s=Math.max(1,scaleFor[u.kind])
-    const length=zoom?0:13.2*s+kick*1.18
     const shakeYaw=Math.sin(state.time*79)*shake
     const shakePitch=Math.cos(state.time*67)*shake
-    const x=u.x-Math.sin(aimYaw)*length*Math.cos(pitch)
-    const z=u.z-Math.cos(aimYaw)*length*Math.cos(pitch)
-    const y=surfaceHeight(u.x,u.z,state.craters)+(zoom?2.75*scaleFor[u.kind]:4.5*s)-Math.sin(pitch)*length
-    camera.position.set(x,Math.max(surfaceHeight(x,z,state.craters)+1.47,y),z)
-    camera.rotation.set(pitch+kick*.026+shakePitch,aimYaw+Math.PI+shakeYaw,Math.sin(state.time*53)*shake*.4,'YXZ')
+    if(myDrone) {
+      const length=9.5
+      const x=myDrone.x-Math.sin(aimYaw)*length*Math.cos(pitch)
+      const z=myDrone.z-Math.cos(aimYaw)*length*Math.cos(pitch)
+      const y=myDrone.y+2.2-Math.sin(pitch)*length
+      camera.position.set(x,Math.max(surfaceHeight(x,z,state.craters)+1.5,y),z)
+      camera.rotation.set(pitch+shakePitch,aimYaw+Math.PI+shakeYaw,Math.sin(state.time*53)*shake*.4,'YXZ')
+    }else{
+      const s=Math.max(1,scaleFor[u.kind])
+      const length=zoom?0:13.2*s+kick*1.18
+      const x=u.x-Math.sin(aimYaw)*length*Math.cos(pitch)
+      const z=u.z-Math.cos(aimYaw)*length*Math.cos(pitch)
+      const y=surfaceHeight(u.x,u.z,state.craters)+(zoom?2.75*scaleFor[u.kind]:4.5*s)-Math.sin(pitch)*length
+      camera.position.set(x,Math.max(surfaceHeight(x,z,state.craters)+1.47,y),z)
+      camera.rotation.set(pitch+kick*.026+shakePitch,aimYaw+Math.PI+shakeYaw,Math.sin(state.time*53)*shake*.4,'YXZ')
+    }
     camera.updateMatrixWorld()
-    this.land.update(state,u,camera.position)
+    this.land.update(state,focus,camera.position)
     this.effects.begin(camera)
+    this.syncPickups(state)
+    this.syncDrones(state)
     const labels=[],active=new Set(),p=new T.Vector3()
     const project=(obj,id,elevation,distance)=>{
       p.set(obj.x,height(obj.x,obj.z)+elevation,obj.z).project(camera)
@@ -384,19 +487,20 @@ export class Drive {
       labels.push({id,distance,x:(p.x+1)*this.width/2,y:(1-p.y)*this.height/2})
     }
     for(const v of state.units) {
-      const distance=Math.sqrt(sqDist(u,v)),own=v.id===id
+      const distance=Math.sqrt(sqDist(focus,v)),own=!myDrone&&v.id===id
       if(distance>1600||(own&&zoom))continue
       this.updateActor(v,own,state,pitch,distance)
       active.add(v.id)
-      if(!own&&lineOfSight(u,v))project(v,v.id,3.8*scaleFor[v.kind],distance)
+      const losExtra=myDrone?Math.max(4,myDrone.y-height(myDrone.x,myDrone.z)):0
+      if(!own&&lineOfSight(focus,v,losExtra))project(v,v.id,3.8*scaleFor[v.kind],distance)
     }
-    for(const id of this.actors.keys())if(!active.has(id))this.removeActor(id)
+    for(const aid of this.actors.keys())if(!active.has(aid))this.removeActor(aid)
     state.points.forEach((v,i)=>{
-      const d=Math.sqrt(sqDist(u,v))
+      const d=Math.sqrt(sqDist(focus,v))
       if(d<1600)project(v,'p'+i,16.3,d)
     })
     // Compute exact projected 3D ballistic impact point matching server traceManualShot()
-    this.lastImpact=this.computeImpact(state,u,pitch,camera)
+    this.lastImpact=!myDrone&&u?this.computeImpact(state,u,pitch,camera):null
     this.effects.finish(state)
     this.renderer.render(this.scene,camera)
     return labels
