@@ -131,6 +131,74 @@ function gable(model,x,y,z,width,depth,rise,tile,hip=0) {
 
 export function houseModel(kind,detail) {
   const m=new Model()
+  // Kind 8: Hungarian village church (whitewashed nave + tall steeple tower)
+  if(kind===8) {
+    const wall=0xf5f0de,roof=0xa94a34,spire=0x465b55
+    const w=10.2,d=16.4,h=6.8,rise=4.2
+    m.box(wall,0,h/2-.6,0,w,h+1.2,d)
+    gable(m,0,h,0,w+.8,d+.8,rise,roof,1.4)
+    // Front bell tower
+    m.box(wall,0,8.2,d/2-1.4,4.2,16.4,4.2)
+    m.loft(spire,[[-2.2,16.4,d/2-3.6],[-2.2,16.4,d/2+.8],[2.2,16.4,d/2+.8],[2.2,16.4,d/2-3.6]],
+      [[-.18,23.6,d/2-1.58],[-.18,23.6,d/2-1.22],[.18,23.6,d/2-1.22],[.18,23.6,d/2-1.58]])
+    if(!detail) return m.geometry()
+    m.box(0x887565,0,-.8,0,w+.25,2.4,d+.25)
+    m.box(0xd9b86b,0,24.4,d/2-1.4,.14,1.6,.14)
+    m.box(0xd9b86b,0,24.6,d/2-1.4,.9,.14,.14)
+    for(const s of [-1,1]) {
+      for(let z=-5;z<=3;z+=4) {
+        m.box(ivory,s*(w/2+.04),3.6,z,.12,2.8,1.5)
+        m.box(glass,s*(w/2+.1),3.6,z,.06,2.4,1.2)
+      }
+      m.box(glass,s*2.15,13.6,d/2-1.4,.1,2.2,1.2)
+    }
+    m.box(frame,0,2.1,d/2+.75,2.1,3.8,.18)
+    m.box(glass,0,13.6,d/2+.75,1.2,2.2,.1)
+    return m.geometry()
+  }
+  // Kind 7: Industrial / warehouse hall
+  if(kind===7) {
+    const wall=0xd6cec0,steel=0x5f6b6c,brick=0x9c5d45
+    const w=18.4,d=12.6,h=6.2,rise=2.4
+    m.box(wall,0,h/2-.6,0,w,h+1.2,d)
+    gable(m,0,h,0,w+.7,d+.7,rise,steel,0)
+    if(!detail) return m.geometry()
+    m.box(0x7c7468,0,-.8,0,w+.2,2.4,d+.2)
+    m.box(brick,0,h-.45,0,w+.12,.55,d+.12)
+    for(const s of [-1,1]) {
+      for(let x=-6;x<=6;x+=4) {
+        m.box(glass,x,4.4,s*(d/2+.05),2.8,1.3,.08)
+        m.box(steel,x,4.4,s*(d/2+.09),2.8,.1,.08)
+      }
+      m.box(steel,s*(w/2+.06),2.2,0,.14,4.1,4.6)
+    }
+    return m.geometry()
+  }
+  // Kind 6: Civic / commercial / school / apartments
+  if(kind===6) {
+    const wall=0xefe2c2,roof=0x9e4b35,trim=0xf7f1dc
+    const w=14.8,d=10.8,h=7.4,rise=2.9
+    m.box(wall,0,h/2-.6,0,w,h+1.2,d)
+    gable(m,0,h,0,w+.85,d+.85,rise,roof,3.2)
+    if(!detail) return m.geometry()
+    m.box(0x887565,0,-.8,0,w+.18,2.4,d+.18)
+    m.box(trim,0,3.6,0,w+.16,.2,d+.16)
+    m.box(trim,0,h-.15,0,w+.4,.25,d+.4)
+    for(const s of [-1,1]) {
+      for(let k=0;k<2;k++) {
+        const y=2.0+k*3.2
+        for(let x=-5;x<=5;x+=2.5) {
+          m.box(trim,x,y,s*(d/2+.04),1.45,1.75,.12)
+          m.box(glass,x,y,s*(d/2+.1),1.22,1.5,.07)
+        }
+      }
+      for(let z=-3;z<=3;z+=3) {
+        m.box(trim,s*(w/2+.04),5.2,z,.12,1.75,1.45)
+        m.box(glass,s*(w/2+.1),5.2,z,.07,1.5,1.22)
+      }
+    }
+    return m.geometry()
+  }
   const plaster=[0xf1dfbc,0xecc693,0xd4d7c7,0xdcb193,0xf3e7d2,0xebd2a3][kind]
   const tile=[0xb65837,0x9b4835,0x695a52,0x8e4e3a,0xc16842,0x855047][kind]
   const levels=kind===2||kind===5?2:1, w=kind%2?8.6:9.3,d=kind%3===0?10.3:9.5

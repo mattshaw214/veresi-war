@@ -1,4 +1,4 @@
-import {BASES,POINTS,SIZE,clamp,distance,height,lineOfSight,walkable} from './public/world.js'
+import {BASES,POINTS,SIZE,clamp,distance,height,lineOfSight,walkable,roadAt} from './public/world.js'
 import {TYPES,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN} from './public/rules.js'
 import {pathTo,dry} from './navigation.mjs'
 
@@ -11,6 +11,7 @@ export function spotting(u){
 }
 const inRange=(a,b,r)=>(a.x-b.x)**2+(a.z-b.z)**2<=r*r
 const mobile=u=>u.kind!=='gun'
+const roadBoost=[1,1.07,1.13,1.2]
 const round=n=>Math.round(n*100)/100
 const cooldownFor=u=>TYPES[u.kind].reload
 
@@ -151,7 +152,8 @@ export class Game{
       if(!input||this.time-input.at>.45){u.speed=0;return}
       u.yaw=delta(u.yaw+input.turn*dt*1.53)
       u.turret=delta(u.turret+clamp(delta(input.aim-u.turret),-dt*3.1,dt*3.1))
-      const speed=t.speed*input.throttle*(input.throttle<0?.65:1)
+      const boost=roadBoost[roadAt(u.x,u.z)]
+      const speed=t.speed*boost*input.throttle*(input.throttle<0?.65:1)
       u.speed+=clamp(speed-u.speed,-28*dt,22*dt)
       const x=u.x+Math.sin(u.yaw)*u.speed*dt,z=u.z+Math.cos(u.yaw)*u.speed*dt
       if(walkable(x,z)){u.x=x;u.z=z}
@@ -187,7 +189,7 @@ export class Game{
       const p=u.path[0],d=distance(u,p)
       const a=bearing(u,p)
       u.yaw=delta(u.yaw+clamp(delta(a-u.yaw),-dt*2,dt*2))
-      u.speed=Math.abs(delta(a-u.yaw))<.32?t.speed:0
+      u.speed=Math.abs(delta(a-u.yaw))<.32?t.speed*roadBoost[roadAt(u.x,u.z)]:0
       const travel=Math.min(d,u.speed*dt)
       if(travel>=d){
         u.x=p.x;u.z=p.z;u.path.shift()
@@ -427,7 +429,7 @@ export class Game{
       units:visible.map(u=>({
         id:u.id,x:round(u.x),z:round(u.z),team:u.team,kind:u.kind,yaw:u.yaw,turret:u.turret,
         hp:u.hp,maxHp:u.maxHp,reload:round(u.reload),speed:round(u.speed),sight:Math.round(spotting(u)),
-        ...(u.team===team?{goal:u.goal,target:u.target}:{})
+        ...(u.team===team?{goal:u.goal,target:u.target,path:u.path.length?u.path.slice(0,18).map(p=>[Math.round(p.x),Math.round(p.z)]):undefined}:{})
       }))}
   }
 }

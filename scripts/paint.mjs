@@ -1,16 +1,15 @@
 import {chromium} from 'playwright'
 import {startServer} from '../server.mjs'
-import {writeFile,readFile} from 'node:fs/promises'
-import {project} from '../public/region.js'
+import {writeFile} from 'node:fs/promises'
+
 const host=await startServer({port:0})
 const browser=await chromium.launch({channel:'chrome'})
-const homes=JSON.parse(await readFile('.cache/features.json')).elements.filter(e=>e.center&&e.tags?.building).map(e=>project(e.center.lat,e.center.lon))
 try{
  const page=await browser.newPage()
  await page.route(host.url+'/paint',r=>r.fulfill({contentType:'text/html',body:'<main></main>'}))
  await page.goto(host.url+'/paint')
  for(const mode of ['ground','atlas']){
- const data=await page.evaluate(async({mode,homes})=>{
+ const data=await page.evaluate(async({mode})=>{
   const {terrain:t,height,clamp}=await import('/world.js')
   const atlas=mode==='atlas'
   const scale=atlas?.4:.512
@@ -47,19 +46,19 @@ try{
     for(let i=-2000;i<2000;i+=12)c.fillRect(i,-2600,3,5200)
     c.restore()
   }
-  for(const p of t.towns)fill(p,atlas?'#c5b88c':'#adab75')
+  for(const p of t.towns)fill(p,atlas?'#c7bc93':'#aba976')
   for(const p of t.woods)fill(p,atlas?'#788e59':'#697f46')
   if(atlas){
     for(const [x,z,size] of t.trees){
-      for(let j=0;j<7;j++){
-        const a=x+(r()-.5)*95,b=z+(r()-.5)*95,s=(.55+r())*size*1.35
-        dot(a+6,b+8,s,'rgba(44,59,39,.32)')
+      for(let j=0;j<6;j++){
+        const a=x+(r()-.5)*85,b=z+(r()-.5)*85,s=(.55+r())*size*1.3
+        dot(a+5,b+7,s,'rgba(44,59,39,.3)')
         dot(a,b,s,pick(['#7e915b','#899962','#718754','#667e4b','#859760']))
-        dot(a-s*.26,b-s*.32,s*.55,'rgba(194,197,122,.24)')
+        dot(a-s*.26,b-s*.32,s*.55,'rgba(194,197,122,.22)')
       }
     }
   }
-  for(const p of t.streams)stroke(p,atlas?'#749e98':'#558878',atlas?6:2)
+  for(const p of t.streams)stroke(p,atlas?'#749e98':'#558878',atlas?6:2.5)
   for(const p of t.water){
     if(atlas){stroke(p,'#e1d09e',23);stroke(p,'#607e72',14)}
     fill(p,atlas?'#609ca2':'#518d93')
@@ -69,27 +68,70 @@ try{
     stroke(p,'#d7c7a2',19);stroke(p,'#6f6148',9)
     c.setLineDash([12,10]);stroke(p,'#f1deb3',4);c.setLineDash([])
   }
-  for(const [s,p] of t.roads){
-    if(atlas){
-      if(s>0)stroke(p,['','#a79873','#a58b60','#92734d'][s],[2,11,18,24][s])
-      stroke(p,['#d8caa0','#eddeb5','#f8e1ae','#f3cd81'][s],[5,7,12,17][s])
-    }else{
-      const width=[4,6,8,11][s]
-      stroke(p,'#b3a073',width+2.5)
-      stroke(p,s?'#848078':'#bca77d',width)
-    }
-  }
+
+  // Draw road network in two clean passes (casings first, then fills) so intersections join seamlessly
+  // and major avenues (Szada Dózsa György út, Veresegyház/Erdőkertes Fő út, Szadai út) stand out unmistakably.
   if(atlas){
-    for(const [x,z] of homes){
-      if(r()>.65)continue
-      const a=7+r()*10,b=a*.64
-      c.save();c.translate(x,z);c.rotate(r()>.5?.54:-.73)
-      c.fillStyle='rgba(68,61,40,.44)';c.fillRect(1,4,a+1,b+3)
-      c.fillStyle=pick(['#997358','#b98d62','#95826b','#ab8159','#a86549']);c.fillRect(0,0,a,b)
-      c.fillStyle='#d2aa84';c.fillRect(0,0,a,b/2)
-      c.restore()
+    for(const [s,p] of t.roads){
+      if(s===0)stroke(p,'#b9ab81',5.5)
+      else stroke(p,['','#8f8161','#7c6442','#654b2b'][s],[0,12.5,18.5,27][s])
     }
+    for(const [s,p] of t.roads){
+      stroke(p,['#d8caa0','#f2e6c8','#fae3a1','#f8c866'][s],[4,8.5,13,19.5][s])
+    }
+    c.setLineDash([18,16])
+    for(const [s,p] of t.roads){
+      if(s===3)stroke(p,'rgba(255,248,220,.72)',2.2)
+    }
+    c.setLineDash([])
+  }else{
+    const widths=[4.5,7,10,13.5]
+    for(const [s,p] of t.roads){
+      stroke(p,s>1?'#dcd2bc':'#b3a27a',widths[s]+2.6)
+    }
+    for(const [s,p] of t.roads){
+      stroke(p,['#bca882','#8f8b80','#7b7f7a','#656d6c'][s],widths[s])
+    }
+    c.setLineDash([7,9])
+    for(const [s,p] of t.roads){
+      if(s>=2)stroke(p,'rgba(255,244,212,.68)',1.2)
+    }
+    c.setLineDash([])
   }
+
+  // Draw the EXACT collidable & 3D buildings from terrain.houses (100% unified 2D/3D/collision geometry!)
+  const houseRoofs=['#a6583a','#954834','#6c5e54','#8c4e3a','#b86440','#845147']
+  for(const [x,z,angle=0,kind=0] of t.houses){
+    const dims=kind===8?[10.5,16.5]:kind===7?[18.5,12.8]:kind===6?[15,11]:(kind%2?[9,9.8]:[9.6,10.2])
+    const [bw,bd]=dims
+    c.save()
+    c.translate(x,z)
+    c.rotate(-angle)
+    if(atlas){
+      c.fillStyle='rgba(38,34,24,.46)'
+      c.fillRect(-bw/2+2.5,-bd/2+3.5,bw,bd)
+      const col=kind===8?'#d7d2be':kind===7?'#647072':kind===6?'#b8714a':houseRoofs[kind%6]
+      c.fillStyle=col
+      c.fillRect(-bw/2,-bd/2,bw,bd)
+      // Lit roof pitch half
+      c.fillStyle=kind===8?'#f7f3e4':kind===7?'#828f91':kind===6?'#d99568':'rgba(255,222,180,.28)'
+      c.fillRect(-bw/2,-bd/2,bw,bd/2)
+      c.strokeStyle='rgba(36,28,20,.55)'
+      c.lineWidth=1.4
+      c.strokeRect(-bw/2,-bd/2,bw,bd)
+      if(kind===8){
+        // Church tower marker
+        c.fillStyle='#465b55'
+        c.fillRect(-2.4,bd/2-4.4,4.8,4.4)
+      }
+    }else{
+      // Subtle gravel/courtyard pad beneath each 3D building
+      c.fillStyle='rgba(155,146,120,.58)'
+      c.fillRect(-bw/2-2,-bd/2-2,bw+4,bd+4)
+    }
+    c.restore()
+  }
+
   const pixels=c.getImageData(0,0,w,h),raw=pixels.data
   const grid=Float32Array.from({length:512*512},()=>r()-.5)
   function noise(x,z){
@@ -99,22 +141,22 @@ try{
   }
   for(let j=0;j<h;j++)for(let i=0;i<w;i++){
     const n=(j*w+i)*4,x=(i-dx)/scale,z=(j-dz)/scale
-    const paper=(r()-.5)*17+noise(i*.03,j*.03)*15+noise(i*.14,j*.14)*12+noise(i*.005,j*.005)*18
+    const paper=(r()-.5)*14+noise(i*.03,j*.03)*13+noise(i*.14,j*.14)*10+noise(i*.005,j*.005)*15
     let l=paper
     if(atlas){
       const X=6000-Math.abs(6000-Math.abs(x)),Z=6000-Math.abs(6000-Math.abs(z))
       const y=height(X,Z),a=height(X+28,Z+28)-height(X-28,Z-28)
       const grad=Math.min(1,Math.hypot(height(X+24,Z)-y,height(X,Z+24)-y)/2.3)
-      l+=clamp(a*1.42,-27,24)+clamp((height(X+90,Z+90)-height(X-90,Z-90))*.58,-18,18)
+      l+=clamp(a*1.38,-26,23)+clamp((height(X+90,Z+90)-height(X-90,Z-90))*.55,-17,17)
       const k=Math.abs(y-Math.round(y/10)*10)
-      if(k<.34*grad)l-=19*grad
-      if(Math.abs(y-Math.round(y/50)*50)<.66*grad)l-=12*grad
+      if(k<.34*grad)l-=18*grad
+      if(Math.abs(y-Math.round(y/50)*50)<.66*grad)l-=11*grad
     }
     for(let q=0;q<3;q++)raw[n+q]+=l
   }
   c.putImageData(pixels,0,0)
   return canvas.toDataURL('image/webp',atlas?.94:.89).split(',')[1]
- },{mode,homes})
+ },{mode})
  await writeFile('public/data/'+mode+'.webp',Buffer.from(data,'base64'))
  console.log(mode,Math.round(data.length*.75/1024)+'KB')
  }

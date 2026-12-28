@@ -1,4 +1,4 @@
-import {BASES,POINTS,SIZE,clamp,distance,walkable} from './world.js'
+import {BASES,POINTS,SIZE,clamp,distance,walkable,terrain} from './world.js'
 import {TYPES,BUILD_RADIUS,CAP_RADIUS,AOE} from './rules.js'
 
 const ATLAS_W=4320,ATLAS_H=2880,ATLAS_SCALE=0.4
@@ -159,7 +159,8 @@ export class MapView{
 
     ctx.restore()
 
-    // Screen-space pass: crisp icons, labels, health bars, pings, marquee
+    // Screen-space pass: street names, crisp icons, labels, health bars, pings, marquee
+    this.drawStreetLabels(ctx)
     if(state){
       this.drawPointMarkers(ctx,state,myTeam,now)
       this.drawUnits(ctx,state,myTeam,selected)
@@ -332,6 +333,31 @@ export class MapView{
     }
   }
 
+  drawStreetLabels(ctx){
+    const labels=terrain.labels
+    if(!labels?.length)return
+    ctx.save()
+    ctx.textAlign='center'
+    ctx.textBaseline='middle'
+    for(const [name,x,z,ang,tier] of labels){
+      if(tier<3&&this.zoom<0.24)continue
+      if(tier===3&&this.zoom<0.12)continue
+      const pos=this.worldToScreen(x,z)
+      if(pos.x<-100||pos.y<-40||pos.x>this.width+100||pos.y>this.height+40)continue
+      ctx.save()
+      ctx.translate(pos.x,pos.y)
+      ctx.rotate(ang)
+      ctx.font=tier>=3?'700 11px Barlow, sans-serif':'600 10px Barlow, sans-serif'
+      ctx.lineWidth=3.2
+      ctx.strokeStyle='rgba(24,30,24,0.78)'
+      ctx.strokeText(name,0,-10)
+      ctx.fillStyle=tier>=3?'#fff0c2':'#eae2c5'
+      ctx.fillText(name,0,-10)
+      ctx.restore()
+    }
+    ctx.restore()
+  }
+
   drawOrders(ctx,state,myTeam,selected){
     const byId=new Map(state.units.map(u=>[u.id,u]))
     ctx.save()
@@ -341,9 +367,13 @@ export class MapView{
       const tgt=u.target?byId.get(u.target):null
       ctx.beginPath()
       ctx.moveTo(u.x,u.z)
-      ctx.lineTo(u.goal.x,u.goal.z)
-      ctx.strokeStyle=isSel?'rgba(245,214,132,0.82)':'rgba(245,214,132,0.28)'
-      ctx.lineWidth=(isSel?2:1.2)/this.zoom
+      if(u.path?.length){
+        for(const [px,pz] of u.path)ctx.lineTo(px,pz)
+      }else{
+        ctx.lineTo(u.goal.x,u.goal.z)
+      }
+      ctx.strokeStyle=isSel?'rgba(245,214,132,0.85)':'rgba(245,214,132,0.32)'
+      ctx.lineWidth=(isSel?2.2:1.2)/this.zoom
       ctx.setLineDash([8/this.zoom,6/this.zoom])
       ctx.stroke()
       ctx.setLineDash([])

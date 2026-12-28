@@ -5,7 +5,7 @@ import {randomSequence,treeModel,houseModel,factoryModel,flagpoleModel} from './
 const fogColor=0xd4ded8
 const sunDirection=new T.Vector3(-.69,.96,.53).normalize()
 const tileSize=600, segments=25
-const nearRadius=192
+const nearRadius=240
 
 function canvas(size) {
   const c=document.createElement('canvas')
@@ -94,7 +94,10 @@ function shadeMap() {
   brush.fillStyle=falloff
   brush.fillRect(0,0,32,32)
   for(const [x,z,h] of terrain.trees) ctx.drawImage(smear,x-h*.43,z-h,h*1.54,h*1.365)
-  for(const [x,z] of terrain.houses) ctx.drawImage(smear,x-11,z-14,26,25)
+  for(const [x,z,,kind=0] of terrain.houses) {
+    const s=kind>=6?1.65:1
+    ctx.drawImage(smear,x-11*s,z-14*s,26*s,25*s)
+  }
   for(const b of BASES) ctx.drawImage(smear,b.x-60,b.z-60,61,51)
   ctx.fillStyle='blue'
   for(const lake of terrain.water) {
@@ -132,7 +135,7 @@ function tile(col,row,material) {
   return mesh
 }
 
-const roadWidths=[4,6,8,11]
+const roadWidths=[4.5,7,10,13.5]
 function localSurface() {
   const c=canvas(1536),ctx=c.getContext('2d',{willReadFrequently:true})
   const texture=new T.CanvasTexture(c)
@@ -151,22 +154,22 @@ function localSurface() {
   const center=new T.Vector2(-999,-999)
   const scale=c.width/(nearRadius*2)
   function draw(x,z) {
-    if(Math.hypot(center.x-x,center.y-z)<70)return
+    if(Math.hypot(center.x-x,center.y-z)<82)return
     center.set(Math.round(x),Math.round(z))
     const dx=center.x-nearRadius,dz=center.y-nearRadius
     ctx.setTransform(scale,0,0,scale,-dx*scale,-dz*scale)
     ctx.clearRect(dx,dz,nearRadius*2,nearRadius*2)
-    const within=roads.filter(r=>r.x1>dx-10&&r.x0<dx+nearRadius*2+10&&r.z1>dz-10&&r.z0<dz+nearRadius*2+10)
+    const within=roads.filter(r=>r.x1>dx-14&&r.x0<dx+nearRadius*2+14&&r.z1>dz-14&&r.z0<dz+nearRadius*2+14)
     ctx.lineJoin=ctx.lineCap='round'
     for(const layer of [0,1,2,3]) {
       for(const r of within) {
         const {kind}=r
         if(layer===3 && kind<2)continue
         path(ctx,r.path)
-        const surface=['#bcaa87','#a6a090','#959690','#828987'][kind]
-        ctx.lineWidth=[roadWidths[kind]+1.7,roadWidths[kind],roadWidths[kind]-.52,.19][layer]
-        ctx.strokeStyle=['#b5a684',kind>1?'#e7ded0':'#b8ab93',surface,'#f8ebcd'][layer]
-        if(layer===3)ctx.setLineDash([3.8,5.3])
+        const surface=['#bca884','#9a9486','#828580','#69706f'][kind]
+        ctx.lineWidth=[roadWidths[kind]+2.2,roadWidths[kind]+.3,roadWidths[kind]-.75,.24][layer]
+        ctx.strokeStyle=['#b7a886',kind>1?'#efe7d6':'#c8bba2',surface,'#fff1cc'][layer]
+        if(layer===3)ctx.setLineDash([4.2,5.6])
         ctx.stroke()
       }
     }
@@ -199,7 +202,7 @@ function earth(groundCanvas,local,grain,shade) {
         vec2 p=vec2(vMapUv.x,1.-vMapUv.y)*${SIZE}.;
         vec2 delta=p-nearCenter;
         vec4 paint=texture2D(nearMap,vec2(delta.x,-delta.y)/${2*nearRadius}.+.5);
-        float roads=paint.a*(1.-smoothstep(102.,175.,length(delta)));
+        float roads=paint.a*(1.-smoothstep(145.,225.,length(delta)));
         vec3 ground=mix(diffuseColor.rgb,paint.rgb,roads);
         vec3 props=texture2D(atlas,vMapUv).rgb;
         float outside=smoothstep(.0001,.008,max(max(-vMapUv.x,-vMapUv.y),max(vMapUv.x,vMapUv.y)-1.));
@@ -285,34 +288,53 @@ function batch(scene,geometry,mat,n,castsShadow) {
   return instances
 }
 
-// Cull by distance and swap detail per instance. The small exclusion zone
-// between camera and hull keeps the chase view clear in woods and alleys.
+// Cull via a 300m spatial grid and swap detail per instance. The small exclusion zone
+// between camera and hull keeps the chase view clear in woods and narrow village streets.
 function scenery(scene,mat,trees) {
   const list=trees?terrain.trees:terrain.houses
-  const kinds=trees?5:6,model=trees?treeModel:houseModel
-  const bags=Array.from({length:kinds},()=>[])
+  const kinds=trees?5:9,model=trees?treeModel:houseModel
+  const cellSize=300,gridN=Math.ceil(SIZE/cellSize)
+  const bags=Array.from({length:kinds},()=>({total:0,cells:Array.from({length:gridN*gridN},()=>[])}))
   const rnd=randomSequence(trees?737:351)
-  for(const [x,z,param] of list) {
-    const kind=Math.floor(rnd()*kinds)
-    const size=trees?param:.91+rnd()*.15
+  for(const item of list) {
+    const [x,z,param,explicitKind]=item
+    const kind=trees?Math.floor(rnd()*kinds):(explicitKind??Math.floor(rnd()*6))
+    const size=trees?param:(kind>=6?1:.92+rnd()*.14)
     const matrix=new T.Matrix4().makeRotationY(trees?rnd()*6.28:param)
     matrix.scale(new T.Vector3(size,size,size))
     matrix.setPosition(x,height(x,z),z)
-    bags[kind].push({x,z,matrix,tint:new T.Color().setRGB(.83+rnd()*.274,.865+rnd()*.226,.82+rnd()*.26)})
+    const cx=Math.max(0,Math.min(gridN-1,Math.floor(x/cellSize)))
+    const cz=Math.max(0,Math.min(gridN-1,Math.floor(z/cellSize)))
+    const bag=bags[kind]
+    bag.total++
+    bag.cells[cz*gridN+cx].push({x,z,matrix,tint:new T.Color().setRGB(.84+rnd()*.24,.87+rnd()*.21,.83+rnd()*.24)})
   }
   return bags.map((bag,kind)=>{
-    const hi=batch(scene,model(kind,true),mat,bag.length,true)
-    const lo=batch(scene,model(kind,false),mat,bag.length,false)
-    const boundary=trees?215:255
+    const hiCap=Math.min(bag.total,trees?600:420)
+    const hi=batch(scene,model(kind,true),mat,hiCap,true)
+    const lo=batch(scene,model(kind,false),mat,bag.total,false)
+    const boundary=trees?205:(kind>=6?340:230)
+    const blockR=trees?5:(kind>=6?11:7.8)
+    let lastEx=-9999,lastEz=-9999,lastUx=-9999,lastUz=-9999
     return (unit,eye)=>{
+      if((eye.x-lastEx)**2+(eye.z-lastEz)**2<2.25&&(unit.x-lastUx)**2+(unit.z-lastUz)**2<2.25)return
+      lastEx=eye.x;lastEz=eye.z;lastUx=unit.x;lastUz=unit.z
       hi.count=lo.count=0
-      for(const obj of bag) {
-        const dx=obj.x-eye.x,dz=obj.z-eye.z,d2=dx*dx+dz*dz
-        if(d2>1620**2)continue
-        if(d2<21*21 && obstructs(obj,unit,eye,trees?5:7.95))continue
-        const mesh=d2<boundary**2?hi:lo
-        mesh.setMatrixAt(mesh.count,obj.matrix)
-        mesh.setColorAt(mesh.count++,obj.tint)
+      const span=Math.ceil(1620/cellSize)
+      const cx0=Math.max(0,Math.floor(eye.x/cellSize)-span),cx1=Math.min(gridN-1,Math.floor(eye.x/cellSize)+span)
+      const cz0=Math.max(0,Math.floor(eye.z/cellSize)-span),cz1=Math.min(gridN-1,Math.floor(eye.z/cellSize)+span)
+      for(let cz=cz0;cz<=cz1;cz++)for(let cx=cx0;cx<=cx1;cx++){
+        const bucket=bag.cells[cz*gridN+cx]
+        for(let i=0;i<bucket.length;i++) {
+          const obj=bucket[i]
+          const dx=obj.x-eye.x,dz=obj.z-eye.z,d2=dx*dx+dz*dz
+          if(d2>1620**2)continue
+          if(d2<24*24 && obstructs(obj,unit,eye,blockR))continue
+          const useHi=d2<boundary**2&&hi.count<hiCap
+          const mesh=useHi?hi:lo
+          mesh.setMatrixAt(mesh.count,obj.matrix)
+          mesh.setColorAt(mesh.count++,obj.tint)
+        }
       }
       for(const m of [hi,lo]){
         m.visible=m.count>0
