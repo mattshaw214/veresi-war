@@ -74,3 +74,14 @@ npm run check:browser  # End-to-end 3-player Playwright check + screenshots in t
 - **Map data:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL).
 - **Terrain elevation:** [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), produced using Copernicus data and information funded by the European Union – EU-DEM layers.
 - **Typography:** Barlow and Barlow Condensed via `@fontsource`.
+
+## Parallel Branches (Git Worktrees)
+
+Work on multiple branches simultaneously without switching checkouts using `./scripts/worktree.sh` (see `docs/GIT_WORKFLOW.md`):
+
+```bash
+./scripts/worktree.sh new <feature-name>   # creates feat/<feature-name> in ../veresi-war-worktrees/<feature-name>
+./scripts/worktree.sh list                 # shows all active parallel worktrees
+./scripts/worktree.sh merge <feature-name> # tests and merges back into game/veresi-war (+ main)
+./scripts/worktree.sh remove <feature-name>
+```
