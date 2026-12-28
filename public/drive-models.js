@@ -1,0 +1,407 @@
+// The models share a metre scale and face local +Z. Bake the rigid parts into
+// one vertex-coloured mesh per moving assembly to keep the draw count low.
+import * as T from '/vendor/three.module.js'
+
+export function randomSequence(seed) {
+  return () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296
+}
+
+const cube = new T.BoxGeometry()
+const round = {}
+const foliage = [new T.IcosahedronGeometry(1), new T.DodecahedronGeometry(1), new T.IcosahedronGeometry(1,1)]
+const up = new T.Vector3(0, 1, 0)
+const tau = Math.PI * 2
+const quarter = Math.PI / 2
+const vec = (x,y,z) => new T.Vector3(x,y,z)
+const pigment = (color,k=1) => new T.Color(color).multiplyScalar(k)
+
+function cylinder(sides) {
+  return round[sides] ??= new T.CylinderGeometry(1,1,1,sides)
+}
+
+class Model {
+  points = []
+  colors = []
+  add(primitive, color, x,y,z, w,h,d, rotation) {
+    const m = new T.Matrix4().compose(vec(x,y,z),rotation ?? new T.Quaternion(),vec(w,h,d))
+    const {index, attributes:{position}} = primitive
+    const v = vec(), c = pigment(color)
+    for (let i=0, n=index ? index.count : position.count; i<n; i++) {
+      v.fromBufferAttribute(position,index ? index.getX(i) : i).applyMatrix4(m)
+      this.points.push(v.x,v.y,v.z)
+      this.colors.push(c.r,c.g,c.b)
+    }
+  }
+  box(color,x,y,z,w,h,d,rx=0,ry=0,rz=0) {
+    this.add(cube,color,x,y,z,w,h,d,new T.Quaternion().setFromEuler(new T.Euler(rx,ry,rz,'YXZ')))
+  }
+  cyl(color,x,y,z,r,h,sides=12,axis='y') {
+    this.add(cylinder(sides),color,x,y,z,r,h,r,new T.Quaternion().setFromEuler(
+      new T.Euler(axis==='z' ? quarter : 0,0,axis==='x' ? quarter : 0)
+    ))
+  }
+  rod(color,from,to,r,sides=6) {
+    const start=vec(...from), end=vec(...to), axis=end.clone().sub(start)
+    const mid=start.add(end).multiplyScalar(.5)
+    this.add(cylinder(sides),color,mid.x,mid.y,mid.z,r,axis.length(),r,new T.Quaternion().setFromUnitVectors(up,axis.normalize()))
+  }
+  tri(color,a,b,c) {
+    this.points.push(...a,...b,...c)
+    const tint=pigment(color)
+    for (let i=0; i<3; i++) this.colors.push(tint.r,tint.g,tint.b)
+  }
+  // Extrude a bevelled footprint between two parallel rings.
+  loft(color,lower,upper) {
+    for(let i=0; i<lower.length; i++) {
+      const j=(i+1)%lower.length
+      this.tri(color,lower[i],lower[j],upper[j])
+      this.tri(color,upper[j],upper[i],lower[i])
+      if(i>0 && j!==0) {
+        this.tri(color,upper[0],upper[i],upper[j])
+        this.tri(color,lower[0],lower[j],lower[i])
+      }
+    }
+  }
+  geometry() {
+    const g=new T.BufferGeometry()
+    g.setAttribute('position',new T.Float32BufferAttribute(this.points,3))
+    g.setAttribute('color',new T.Float32BufferAttribute(this.colors,3))
+    g.computeVertexNormals()
+    return g
+  }
+}
+
+function ring(y,w,d,b=.1,z=0) {
+  w/=2
+  d/=2
+  return [[-w,y,z-d+b],[-w,y,z+d-b],[-w+b,y,z+d],[w-b,y,z+d],[w,y,z+d-b],[w,y,z-d+b],[w-b,y,z-d],[-w+b,y,z-d]]
+}
+
+export function treeModel(kind,detail) {
+  const model=new Model(), rnd=randomSequence(223+kind)
+  const bark=0x705543
+  const leaf=(x,y,z,w,h,d,k,sides=0) => {
+    const colors=[0x88aa52,0xb7bc60,0x679464,0x56917b,0x98b259]
+    model.add(foliage[sides],pigment(colors[kind],k),x,y,z,w,h,d,new T.Quaternion().setFromEuler(new T.Euler(.1,rnd()*tau,.13)))
+  }
+  const conifer=kind===3, poplar=kind===2
+  const r=poplar ? .147 : conifer ? .215 : .34
+  model.cyl(bark,0,.24,0,.028,.6,detail?7:4)
+  if (conifer) {
+    for(let i=0; i<(detail?4:2); i++){
+      const y=.18+i*(detail?.15:.27), size=r*(1-i*(detail?.14:.24)), h=detail?.38:.56
+      model.add(new T.ConeGeometry(1,1,detail?9:6),pigment(0x538872,.75+.13*i),0,y+h/2,0,size,h,size)
+    }
+  } else if (poplar) {
+    leaf(0,.61,0,r,.412,r,.96,detail?2:0)
+    if(detail) {
+      leaf(.025,.43,.018,.155,.245,.164,.88,1)
+      leaf(-.027,.76,.006,.116,.27,.12,1.12,1)
+    }
+  } else {
+    leaf(0,.703,0,r,.325,r,1,detail?2:0)
+    if (detail) {
+      for(let i=0; i<6; i++) {
+        const a=i/6*tau, x=Math.cos(a)*r*.58,z=Math.sin(a)*r*.58
+        const y=.5+rnd()*.205, size=r*(.53+.22*rnd())
+        model.rod(bark,[0,.24+rnd()*.1,0],[x,y,z],.015,5)
+        leaf(x,y,z,size,size*1.03,size,.74+(y-.5)*1.6,1)
+      }
+      leaf(-.06,.827,.035,.224,.205,.211,1.18,1)
+    } else {
+      leaf(.03,.527,0,r,.258,r,.78)
+    }
+  }
+  return model.geometry()
+}
+
+const ivory=0xefe9cc, frame=0x5b453d, glass=0x344c56
+function gable(model,x,y,z,width,depth,rise,tile,hip=0) {
+  const w=width/2,d=depth/2
+  model.loft(tile,[[-w,y,-d],[-w,y,d],[w,y,d],[w,y,-d]],
+    [[-.04,y+rise,-d+hip],[-.04,y+rise,d-hip],[.04,y+rise,d-hip],[.04,y+rise,-d+hip]])
+  if(x || z) {
+    // Translation applies to the twelve triangles of this roof.
+    for(let i=model.points.length-108;i<model.points.length;i+=3) {
+      model.points[i]+=x
+      model.points[i+2]+=z
+    }
+  }
+}
+
+export function houseModel(kind,detail) {
+  const m=new Model()
+  const plaster=[0xf1dfbc,0xecc693,0xd4d7c7,0xdcb193,0xf3e7d2,0xebd2a3][kind]
+  const tile=[0xb65837,0x9b4835,0x695a52,0x8e4e3a,0xc16842,0x855047][kind]
+  const levels=kind===2||kind===5?2:1, w=kind%2?8.6:9.3,d=kind%3===0?10.3:9.5
+  const h=levels*3.1+.63, rise=kind===3?3.7:2.6
+  const hip=kind%2?0:3.6
+  m.box(plaster,0,h/2-.65,0,w,h+1.3,d)
+  gable(m,0,h,0,w+.94,d+.9,rise,tile,hip)
+  m.box(0x7e4933,w*.28,h+rise*.56,-d*.25,.74,2.95,.76)
+  if (!detail) return m.geometry()
+  m.box(0x887565,0,-.8,0,w+.12,2.48,d+.1)
+  m.box(0x705045,w*.28,h+rise*.56+1.46,-d*.25,.92,.16,.92)
+  m.box(0x61463e,0,h-.065,0,w+.9,.18,d+.89)
+  m.box(pigment(tile,1.18),0,h+rise,0,.222,.16,d+.94-hip*2)
+  for(const s of [-1,1]) {
+    m.box(ivory,0,h-.28,s*(d/2+.03),w,.16,.12)
+    m.box(pigment(tile,.75),s*(w/2+.415),h+.04,0,.18,.16,d+.99)
+    for(let i=1;i<10;i++) {
+      const t=i/10
+      m.box(pigment(tile,i%2?.87:1.04),s*((w/2+.47)*(1-t)+.04),h+rise*t,0,.065,.09,d+.86-hip*2*t)
+    }
+    if(!hip) {
+      const end=s*(d/2+.46)
+      for(const q of [-1,1]) m.rod(ivory,[0,h+rise,end],[q*(w/2+.52),h,end],.09)
+      m.box(ivory,0,h+rise*.34,end,.95,1.05,.11)
+      m.box(glass,0,h+rise*.34,end+s*.08,.76,.87,.09)
+    }
+    // Deep window reveals, timber sashes and the occasional pair of shutters.
+    for(let k=0;k<levels;k++){
+      const y=1.97+k*3.08
+      for(const x of [-w*.3,0,w*.3]) {
+        const f=s*d/2
+        if(x===0 && k===0) {
+          m.box(frame,x,1.48,f+s*.03,1.45,2.47,.16)
+          m.box(glass,x,2.05,f+s*.129,1.04,.87,.05)
+          m.box(0x9a8b7b,x,.147,f+s*.33,1.76,.57,.97)
+        } else {
+          m.box(ivory,x,y,f+s*.03,1.64,1.83,.14)
+          m.box(glass,x,y,f+s*.116,1.4,1.58,.075)
+          m.box(ivory,x,y,f+s*.16,.07,1.61,.045)
+          m.box(ivory,x,y+.31,f+s*.16,1.43,.07,.045)
+          m.box(ivory,x,y-.88,f+s*.12,1.82,.125,.36)
+          if(kind===1||kind===4) for(const q of [-1,1]) m.box(0x476253,x+q*.988,y,f+s*.067,.374,1.81,.12)
+        }
+      }
+      for(const z of [-d*.266,d*.266]) {
+        m.box(ivory,s*(w/2+.035),y,z,.093,1.83,1.61)
+        m.box(glass,s*(w/2+.089),y,z,.051,1.61,1.41)
+        m.box(ivory,s*(w/2+.132),y,z,.046,1.66,.08)
+      }
+    }
+  }
+  return m.geometry()
+}
+
+export function factoryModel(teamColor) {
+  const m=new Model()
+  const stone=0x998e7b, steel=0x596668, brick=0xa6664a
+  m.box(stone,0,-2.36,0,32,5.6,23)
+  for(const x of [-7.3,7.3]) {
+    m.box(x>0?brick:0xcebc9d,x,4.14,0,14.4,8.2,21)
+    gable(m,x,8,0,14.8,21.8,2.3,steel)
+    m.box(teamColor,x,7.33,0,14.48,.76,21.13)
+    for(const s of [-1,1]){
+      const z=10.62*s
+      m.box(0x514e40,x,3.55,z,8.28,6.17,.23)
+      m.box(steel,x,3.42,z+.1*s,7.9,5.92,.17)
+      for(let i=1;i<16;i++) m.box(0x76807d,x,.45+i*.36,z+s*.195,7.83,.047,.05)
+      for(let i=-1;i<=1;i++) m.box(glass,x+2.35*i,4.7,z+s*.21,2.13,.91,.08)
+      for(const side of [-1,1]) {
+        m.box(ivory,x+5.88*side,4.29,z,.59,7.7,.3)
+        m.box(teamColor,x+4.57*side,1.4,z+s*.32,.32,1.97,.34)
+      }
+      m.box(ivory,x,8.72,z,5.17,1.07,.26)
+      m.box(teamColor,x,8.71,z+s*.16,4.78,.74,.12)
+    }
+    for(let z=-8;z<=8;z+=4) {
+      m.box(stone,x*2,4.19,z,.36,7.96,.28)
+      m.box(glass,x*2,5.36,z-1.95,.19,2.25,3.51)
+      m.box(steel,x*2,5.31,z-1.95,.25,.13,3.48)
+    }
+    for(let z=-7.6;z<8;z+=2.6) m.box(0x899490,x,10.22,z,2.7,.74,1.55)
+  }
+  for(const [x,z,h] of [[-11,-7,26],[-6,-7,22]]) {
+    m.cyl(brick,x,h/2,z,1.58,h,16)
+    for(let i=0;i<4;i++) m.cyl(i%2?ivory:0x9b3930,x,h-1.3-i*2.35,z,1.63,2.37,16)
+    m.cyl(steel,x,h,z,1.8,.46,16)
+    m.cyl(0x302e29,x,h+.24,z,1.41,.03,16)
+  }
+  m.cyl(steel,10,12,-7,2.64,5.96,12)
+  m.cyl(teamColor,10,13,-7,2.69,1.25,12)
+  return m.geometry()
+}
+
+export function flagpoleModel() {
+  const m=new Model()
+  m.cyl(0x857a63,0,.16,0,1.65,.61,8)
+  m.cyl(0xafa690,0,.66,0,.94,.46,8)
+  m.cyl(0x474f50,0,7.7,0,.127,15.4,10)
+  m.cyl(0xbba05f,0,15.55,0,.198,.39,8)
+  return m.geometry()
+}
+
+const tread=0x302f2b, rubber=0x232423, metal=0x545450, rivet=0x929082, dark=0x20201f
+const trackWidth=1.565
+const axle=2.74
+const trackR=.575
+const trackHeight=.66
+export const steps=64
+export const loop=4*axle+tau*trackR
+
+export function shoeModel() {
+  const m=new Model()
+  m.box(tread,0,0,0,.775,.135,loop/steps*.91)
+  m.box(rubber,0,.077,0,.544,.064,loop/steps*.7)
+  for(const s of [-1,1]) m.box(metal,s*.329,.033,0,.129,.137,loop/steps*.68)
+  return m.geometry()
+}
+
+export function updateTracks(mesh,offset) {
+  let index=0
+  const matrix=new T.Matrix4()
+  for(let i=0;i<steps;i++){
+    const p=(loop+(i*loop/steps+offset)%loop)%loop
+    const half=2*axle+Math.PI*trackR
+    const sign=p<half ? 1 : -1, u=p%half
+    const a=Math.max(0,(u-2*axle)/trackR)
+    const y=sign*trackR*Math.cos(a)+trackHeight,z=sign*(Math.min(2*axle,u)-axle+trackR*Math.sin(a))
+    matrix.makeRotationX(a+(sign===1?0:Math.PI))
+    for(const side of [-1,1]) mesh.setMatrixAt(index++,matrix.setPosition(trackWidth*side,y,z))
+  }
+  mesh.instanceMatrix.needsUpdate=true
+}
+
+function runningGear(m,armor,detail) {
+  const shade=pigment(armor,.66)
+  for(const s of [-1,1]) {
+    const x=s*trackWidth
+    if(!detail) {
+      m.box(tread,x,trackHeight,0,.723,1.2,5.61)
+      for(const end of [-1,1]) m.cyl(tread,x,trackHeight,end*axle,.61,.725,8,'x')
+    } else {
+      m.box(dark,x,trackHeight,0,.38,.72,5.46)
+      for(let i=-3;i<=3;i++) {
+        const z=2.74*i/3, end=Math.abs(i)===3
+        const r=end?.476:.434
+        m.cyl(end?metal:rubber,x,trackHeight,z,r,.61,16,'x')
+        m.cyl(shade,x+s*.299,trackHeight,z,r*.78,.058,14,'x')
+        m.cyl(armor,x+s*.337,trackHeight,z,r*.57,.049,12,'x')
+        m.cyl(metal,x+s*.378,trackHeight,z,r*.237,.067,10,'x')
+        for(let i=0;i<6;i++) m.cyl(rivet,x+s*.364,trackHeight+.193*Math.cos(i*tau/6),z+.193*Math.sin(i*tau/6),.027,.044,5,'x')
+      }
+    }
+    m.box(shade,x,1.347,0,.862,.14,6.48)
+    for(let i=0;i<6;i++) {
+      const z=-2.69+i*1.064
+      m.box(i===2 ? shade : armor,1.976*s,1.038,z,.13,.667,1.045)
+      m.box(metal,2.049*s,1.253,z,.047,.086,.79)
+    }
+  }
+}
+
+function hull(m,armor,team,heavy,detail) {
+  const shade=pigment(armor,.625)
+  runningGear(m,armor,detail)
+  m.loft(shade,ring(.24,2.22,5.55,.18),ring(1.11,3.25,6.83,.25))
+  m.loft(armor,ring(1.1,3.68,6.94,.27),ring(1.768,3.13,5.54,.23,-.32))
+  m.box(shade,0,1.411,-3.137,2.99,.64,.362)
+  m.box(team,0,1.44,-3.334,2.72,.256,.035)
+  for(const s of [-1,1]) {
+    m.box(armor,1.59*s,1.519,-2.23,.624,.345,1.84)
+    m.box(team,1.592*s,1.542,-2.74,.64,.357,.256)
+    m.box(0x8e3223,1.569*s,1.518,-3.178,.36,.15,.07)
+    m.box(ivory,1.508*s,1.456,2.95,.388,.173,.11)
+    m.box(team,1.685*s,1.541,2.559,.392,.073,.973,.443)
+    if (!detail) continue
+    m.box(dark,.879*s,1.007,-3.383,.756,.405,.136)
+    for(let i=-2;i<=2;i++) m.box(metal,.879*s,1.017+i*.073,-3.461,.68,.039,.037)
+    m.rod(rivet,[1.507*s,1.742,-1.558],[1.507*s,1.742,-2.239],.055)
+    for(const z of [-1.66,-2.21]) m.box(shade,1.538*s,1.752,z,.257,.112,.066)
+    m.cyl(metal,.936*s,.632,-3.137,.144,.226,9,'z')
+    m.cyl(dark,.936*s,.632,-3.262,.081,.035,9,'z')
+    m.box(armor,.64*s,1.799,-2.23,1.19,.089,1.538)
+    m.box(dark,.64*s,1.848,-2.23,1.019,.032,1.316)
+    for(let k=0;k<12;k++) m.box(metal,.64*s,1.879,-2.827+k*.109,.98,.061,.071)
+    for(const z of [1.32,1.8,2.21]) m.box(heavy?shade:armor,1.43*s,1.708,z,.509,.243,.443)
+    // Rear mud flaps and two towing eyes below the engine deck.
+    m.box(rubber,1.563*s,.95,-3.329,.735,.629,.103,.08)
+    m.box(shade,1.566*s,1.211,-3.369,.787,.093,.106)
+    for(const q of [-1,1]) m.cyl(rivet,1.566*s+.29*q,1.209,-3.43,.039,.031,6,'z')
+  }
+  m.box(shade,0,1.452,-3.382,.784,.391,.089)
+  for(const s of [-1,1]) m.box(ivory,.123*s,1.433,-3.432,.338,.095,.023,0,0,.53*s)
+}
+
+function turret(m,armor,team,heavy,detail) {
+  const shade=pigment(armor,.69)
+  m.cyl(shade,0,.13,.02,1.19,.34,16)
+  m.loft(shade,ring(.173,2.654,3.13,.39,-.06),ring(.517,3.22,3.64,.58,-.159))
+  m.loft(armor,ring(.517,3.22,3.64,.58,-.159),ring(1.17,2.62,2.79,.594,-.129))
+  m.box(shade,0,.689,1.514,1.19,.694,.639)
+  m.cyl(armor,0,.681,1.635,.352,1.23,10,'x')
+  m.box(shade,0,.738,-1.837,2.27,.735,.53)
+  m.box(team,0,.777,-2.105,2.145,.565,.043)
+  for(const s of [-1,1]){
+    m.box(ivory,.223*s,.782,-2.138,.535,.129,.028,0,0,.58*s)
+    m.box(armor,.724*s,.74,-2.13,.527,.726,.147)
+    m.box(team,s*1.543,.757,-.36,.18,.461,1.606,0,0,.34*s)
+    m.box(heavy?shade:armor,s*1.444,.788,.818,.342,.514,.681,0,.135*s,.321*s)
+    if(!detail) continue
+    for(const n of [-1,1]) m.box(metal,.729*s+n*.141,.736,-2.218,.066,.723,.062)
+    for(let i=0;i<3;i++) {
+      const z=.56+i*.176
+      m.rod(metal,[1.48*s,.874,z],[1.769*s,1.217,z+.087],.082,7)
+      m.rod(dark,[1.768*s,1.216,z+.086],[1.783*s,1.233,z+.093],.069,7)
+    }
+    m.rod(shade,[1.277*s,1.158,-.84],[1.277*s,1.158,.187],.047)
+    for(const z of [-.832,.159]) m.rod(shade,[1.235*s,1.028,z],[1.277*s,1.158,z],.041)
+    for(let i=0;i<3;i++) m.box(ivory,1.648*s,.756,-.77+i*.263,.038,.288,.09,.38,0,.32*s)
+    m.box(shade,.87*s,1.189,-.976,.449,.057,.331)
+  }
+  m.cyl(shade,-.55,1.258,.125,.454,.18,12)
+  m.cyl(armor,.466,1.243,-.233,.558,.181,14)
+  if (!detail) return
+  m.cyl(shade,-.55,1.366,.125,.336,.062,12)
+  m.cyl(dark,.466,1.371,-.233,.502,.145,14)
+  m.cyl(armor,.466,1.482,-.233,.538,.117,14)
+  for(let i=0;i<12;i++){
+    const a=i*tau/12
+    m.box(0x669194,.466+.498*Math.sin(a),1.376,-.233+.498*Math.cos(a),.173,.094,.035,0,a)
+    m.cyl(rivet,.466+.428*Math.sin(a),1.545,-.233+.428*Math.cos(a),.023,.018,5)
+  }
+  m.box(shade,-.527,1.385,.612,.612,.347,.334)
+  m.box(0x95c6c7,-.529,1.418,.796,.452,.128,.032)
+  m.cyl(shade,-.984,1.295,-.867,.101,.273,8)
+  m.rod(dark,[-.984,1.36,-.867],[-1.073,3.236,-1.181],.018)
+  m.rod(team,[-1.062,3.03,-1.146],[-1.073,3.239,-1.181],.025)
+  m.rod(metal,[.214,1.576,-.237],[.676,1.576,-.237],.044)
+  m.cyl(shade,.698,1.415,.66,.129,.4,8)
+  m.box(metal,.701,1.627,.781,.173,.189,.724)
+  m.box(shade,.921,1.63,.843,.326,.219,.422)
+  m.cyl(dark,.699,1.64,1.683,.045,1.12,7,'z')
+}
+
+function barrel(m,armor,team,heavy,scout) {
+  const r=heavy?.192:scout?.113:.148
+  const l=scout?2.45:heavy?4.458:3.879
+  m.cyl(pigment(armor,.7),0,0,.53,r*1.485,1.12,12,'z')
+  m.cyl(armor,0,0,l/2,r,l,12,'z')
+  m.cyl(metal,0,0,l*.58,r*1.34,.546,12,'z')
+  m.cyl(team,0,0,l-.617,r*1.09,.284,12,'z')
+  m.cyl(metal,0,0,l-.156,r*1.245,.412,12,'z')
+  m.cyl(dark,0,0,l+.051,r*.845,.03,12,'z')
+}
+
+function gunBase(m,armor,team) {
+  m.cyl(0x787263,0,.458,0,2.666,1.221,12)
+  m.cyl(armor,0,1.273,0,1.646,.572,12)
+  m.cyl(team,0,1.514,0,1.681,.147,12)
+  for(let row=0;row<3;row++) for(let i=0;i<18;i++) {
+    const a=(i+.5*row)*tau/18
+    m.box(row===2?0xb7a77e:0xa29169,Math.sin(a)*2.852,.224+row*.367,Math.cos(a)*2.852,.979,.427,.617,0,a)
+  }
+}
+
+export function vehicleModel(kind,color,detail) {
+  const team=pigment(color,1.4), armor=pigment(0x7d8268).lerp(pigment(color),.315)
+  const body=new Model(), head=new Model(), barrelParts=new Model()
+  const heavy=kind==='heavy'||kind==='gun'
+  if(kind==='gun') gunBase(body,armor,team)
+  else hull(body,armor,team,heavy,detail)
+  turret(head,armor,team,heavy,detail)
+  barrel(barrelParts,armor,team,heavy,kind==='scout')
+  return [body.geometry(),head.geometry(),barrelParts.geometry()]
+}

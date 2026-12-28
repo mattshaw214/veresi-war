@@ -1,0 +1,804 @@
+import {BASES,POINTS,SIZE,clamp,distance,walkable} from './world.js'
+import {TYPES,BUILD_RADIUS,CAP_RADIUS,AOE} from './rules.js'
+
+const ATLAS_W=4320,ATLAS_H=2880,ATLAS_SCALE=0.4
+const ATLAS_X=-960/ATLAS_SCALE,ATLAS_Z=-240/ATLAS_SCALE
+const ATLAS_MW=ATLAS_W/ATLAS_SCALE,ATLAS_MH=ATLAS_H/ATLAS_SCALE
+
+const FOG_SIZE=240
+const TEAM_FILL=['#3388c2','#cf4e3c','#3a966e']
+const TEAM_LIGHT=['#7cc0ec','#f29282','#7fd1aa']
+
+export class MapView{
+  constructor(canvas){
+    this.canvas=canvas
+    this.ctx=canvas.getContext('2d')
+    this.width=1
+    this.height=1
+    this.dpr=1
+    this.cx=SIZE/2
+    this.cz=SIZE/2
+    this.zoom=0.14
+    this.offsetX=0
+    this.atlas=null
+    this.atlasReady=false
+    this.fogCanvas=document.createElement('canvas')
+    this.fogCanvas.width=this.fogCanvas.height=FOG_SIZE
+    this.fogCtx=this.fogCanvas.getContext('2d')
+    this.pings=[]
+    this.marquee=null
+    this.hoverUnit=null
+    this.cursorWorld=null
+    this.loadAtlas()
+    this.resize()
+  }
+
+  loadAtlas(){
+    const img=new Image()
+    img.decoding='async'
+    img.src='/data/atlas.webp'
+    img.onload=()=>{this.atlas=img;this.atlasReady=true}
+  }
+
+  resize(){
+    const rect=this.canvas.getBoundingClientRect()
+    this.width=Math.max(1,Math.round(rect.width))
+    this.height=Math.max(1,Math.round(rect.height))
+    this.dpr=Math.min(window.devicePixelRatio||1,2)
+    this.canvas.width=Math.round(this.width*this.dpr)
+    this.canvas.height=Math.round(this.height*this.dpr)
+  }
+
+  minZoom(){
+    return Math.min(this.width/6900,this.height/6500)
+  }
+
+  fit(sidebarWidth=0){
+    this.offsetX=sidebarWidth/2
+    const availW=Math.max(240,this.width-sidebarWidth)
+    this.cx=SIZE/2
+    this.cz=SIZE/2
+    this.zoom=Math.min(availW/6350,this.height/6350)
+  }
+
+  centerOn(x,z,zoom=null){
+    this.cx=clamp(x,0,SIZE)
+    this.cz=clamp(z,0,SIZE)
+    if(zoom!=null)this.zoom=clamp(zoom,this.minZoom(),2.2)
+  }
+
+  zoomBy(factor,sx=this.width/2+this.offsetX,sy=this.height/2){
+    const before=this.screenToWorld(sx,sy)
+    this.zoom=clamp(this.zoom*factor,this.minZoom(),2.2)
+    const after=this.screenToWorld(sx,sy)
+    this.cx=clamp(this.cx+(before.x-after.x),-350,SIZE+350)
+    this.cz=clamp(this.cz+(before.z-after.z),-350,SIZE+350)
+  }
+
+  panBy(dx,dy){
+    this.cx=clamp(this.cx-dx/this.zoom,-350,SIZE+350)
+    this.cz=clamp(this.cz-dy/this.zoom,-350,SIZE+350)
+  }
+
+  worldToScreen(x,z){
+    return {
+      x:(x-this.cx)*this.zoom+this.width/2+this.offsetX,
+      y:(z-this.cz)*this.zoom+this.height/2
+    }
+  }
+
+  screenToWorld(sx,sy){
+    return {
+      x:(sx-this.width/2-this.offsetX)/this.zoom+this.cx,
+      z:(sy-this.height/2)/this.zoom+this.cz
+    }
+  }
+
+  addPing(x,z,color='#e5c27b',kind='move'){
+    this.pings.push({x,z,color,kind,at:performance.now()})
+  }
+
+  pickUnit(state,sx,sy,filter=null){
+    if(!state)return null
+    let best=null,bestD=24
+    for(const u of state.units){
+      if(filter&&!filter(u))continue
+      const p=this.worldToScreen(u.x,u.z)
+      const d=Math.hypot(p.x-sx,p.y-sy)
+      if(d<bestD){bestD=d;best=u}
+    }
+    return best
+  }
+
+  unitsInBox(state,team,x0,y0,x1,y1){
+    if(!state)return []
+    const loX=Math.min(x0,x1),hiX=Math.max(x0,x1)
+    const loY=Math.min(y0,y1),hiY=Math.max(y0,y1)
+    const ids=[]
+    for(const u of state.units){
+      if(u.team!==team||u.kind==='gun')continue
+      const p=this.worldToScreen(u.x,u.z)
+      if(p.x>=loX&&p.x<=hiX&&p.y>=loY&&p.y<=hiY)ids.push(u.id)
+    }
+    return ids
+  }
+
+  render({state=null,myTeam=0,selectedTeam=0,selected=new Set(),mode=null,now=performance.now()}={}){
+    const ctx=this.ctx
+    ctx.setTransform(this.dpr,0,0,this.dpr,0,0)
+    ctx.fillStyle='#a8a878'
+    ctx.fillRect(0,0,this.width,this.height)
+
+    // World-space pass: atlas, boundary, fog, placement rings, order lines, effects
+    ctx.save()
+    ctx.translate(this.width/2+this.offsetX,this.height/2)
+    ctx.scale(this.zoom,this.zoom)
+    ctx.translate(-this.cx,-this.cz)
+
+    if(this.atlasReady){
+      ctx.drawImage(this.atlas,ATLAS_X,ATLAS_Z,ATLAS_MW,ATLAS_MH)
+    }
+
+    this.drawBoundary(ctx)
+
+    if(state){
+      const side=state.sides[myTeam]
+      if(state.winner===null&&side&&!side.out){
+        this.drawFog(ctx,state,myTeam)
+      }
+      if(mode==='gun')this.drawBuildZones(ctx,state,myTeam)
+      this.drawPointRings(ctx,state,now)
+      this.drawQueuedGuns(ctx,state,myTeam)
+      this.drawOrders(ctx,state,myTeam,selected)
+      this.drawEffects(ctx,state)
+      if(mode==='gun'&&this.cursorWorld)this.drawGunGhost(ctx,state,myTeam,this.cursorWorld)
+      if(mode==='barrage'&&this.cursorWorld)this.drawBarrageCursor(ctx,this.cursorWorld,now)
+    }else{
+      this.drawPreviewRings(ctx,selectedTeam,now)
+    }
+
+    ctx.restore()
+
+    // Screen-space pass: crisp icons, labels, health bars, pings, marquee
+    if(state){
+      this.drawPointMarkers(ctx,state,myTeam,now)
+      this.drawUnits(ctx,state,myTeam,selected)
+    }else{
+      this.drawPreviewMarkers(ctx,selectedTeam)
+    }
+
+    this.drawPings(ctx,now)
+    if(this.marquee)this.drawMarquee(ctx,this.marquee)
+  }
+
+  drawBoundary(ctx){
+    ctx.save()
+    ctx.fillStyle='rgba(20,28,23,0.22)'
+    ctx.beginPath()
+    ctx.rect(-5000,-5000,16000,16000)
+    ctx.rect(0,0,SIZE,SIZE)
+    ctx.fill('evenodd')
+    ctx.strokeStyle='rgba(232,216,170,0.65)'
+    ctx.lineWidth=2/this.zoom
+    ctx.strokeRect(0,0,SIZE,SIZE)
+    ctx.restore()
+  }
+
+  updateFog(state,team){
+    const fc=this.fogCtx
+    const s=FOG_SIZE/SIZE
+    fc.globalCompositeOperation='source-over'
+    fc.clearRect(0,0,FOG_SIZE,FOG_SIZE)
+    fc.fillStyle='rgba(19,29,25,0.42)'
+    fc.fillRect(0,0,FOG_SIZE,FOG_SIZE)
+    fc.globalCompositeOperation='destination-out'
+
+    const reveal=(x,z,r)=>{
+      const gx=x*s,gz=z*s,gr=r*s
+      const grad=fc.createRadialGradient(gx,gz,gr*0.68,gx,gz,gr)
+      grad.addColorStop(0,'rgba(0,0,0,1)')
+      grad.addColorStop(1,'rgba(0,0,0,0)')
+      fc.fillStyle=grad
+      fc.beginPath()
+      fc.arc(gx,gz,gr,0,Math.PI*2)
+      fc.fill()
+    }
+
+    for(const p of state.points){
+      if(p.owner===team)reveal(p.x,p.z,p.base?860:470)
+    }
+    for(const u of state.units){
+      if(u.team===team)reveal(u.x,u.z,u.sight||TYPES[u.kind].sight)
+    }
+  }
+
+  drawFog(ctx,state,team){
+    this.updateFog(state,team)
+    ctx.drawImage(this.fogCanvas,0,0,SIZE,SIZE)
+  }
+
+  drawBuildZones(ctx,state,team){
+    ctx.save()
+    for(const p of state.points){
+      if(p.owner!==team)continue
+      ctx.beginPath()
+      ctx.arc(p.x,p.z,BUILD_RADIUS,0,Math.PI*2)
+      ctx.fillStyle='rgba(130,214,158,0.12)'
+      ctx.fill()
+      ctx.strokeStyle='rgba(155,235,176,0.72)'
+      ctx.lineWidth=2/this.zoom
+      ctx.setLineDash([10/this.zoom,7/this.zoom])
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  canPlaceGun(state,team,pt){
+    if(!pt||pt.x<4||pt.z<4||pt.x>SIZE-4||pt.z>SIZE-4)return false
+    if(!walkable(pt.x,pt.z))return false
+    if(!state.points.some(p=>p.owner===team&&distance(p,pt)<=BUILD_RADIUS))return false
+    if(state.units.some(u=>u.team===team&&u.kind==='gun'&&distance(u,pt)<=42))return false
+    if(state.queue.some(q=>q.kind==='gun'&&distance(q,pt)<=42))return false
+    return true
+  }
+
+  drawGunGhost(ctx,state,team,pt){
+    const ok=this.canPlaceGun(state,team,pt)
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(pt.x,pt.z,TYPES.gun.range,0,Math.PI*2)
+    ctx.fillStyle=ok?'rgba(130,214,158,0.06)':'rgba(220,76,60,0.08)'
+    ctx.fill()
+    ctx.strokeStyle=ok?'rgba(155,235,176,0.4)':'rgba(240,100,85,0.45)'
+    ctx.lineWidth=1.5/this.zoom
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.arc(pt.x,pt.z,Math.max(24,10/this.zoom),0,Math.PI*2)
+    ctx.fillStyle=ok?'rgba(120,230,150,0.55)':'rgba(235,84,72,0.55)'
+    ctx.fill()
+    ctx.strokeStyle='#fff'
+    ctx.lineWidth=2/this.zoom
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  drawBarrageCursor(ctx,pt,now){
+    const pulse=0.5+0.5*Math.sin(now*0.008)
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(pt.x,pt.z,AOE,0,Math.PI*2)
+    ctx.fillStyle=`rgba(235,96,52,${0.16+pulse*0.1})`
+    ctx.fill()
+    ctx.strokeStyle='#ff8c52'
+    ctx.lineWidth=2.5/this.zoom
+    ctx.setLineDash([12/this.zoom,6/this.zoom])
+    ctx.stroke()
+    ctx.setLineDash([])
+    const r=AOE*0.35
+    ctx.beginPath()
+    ctx.moveTo(pt.x-r,pt.z);ctx.lineTo(pt.x+r,pt.z)
+    ctx.moveTo(pt.x,pt.z-r);ctx.lineTo(pt.x,pt.z+r)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  drawPointRings(ctx,state,now){
+    for(let i=0;i<state.points.length;i++){
+      const p=state.points[i]
+      const col=p.owner>=0?TEAM_FILL[p.owner]:'#e5d5a7'
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(p.x,p.z,CAP_RADIUS,0,Math.PI*2)
+      ctx.fillStyle=p.owner>=0?col+'24':'rgba(245,236,204,0.14)'
+      ctx.fill()
+      ctx.strokeStyle=p.owner>=0?col+'aa':'rgba(245,236,204,0.6)'
+      ctx.lineWidth=(p.base?2.2:1.5)/this.zoom
+      ctx.setLineDash([7/this.zoom,5/this.zoom])
+      ctx.stroke()
+      ctx.setLineDash([])
+
+      if(p.progress>0&&p.by>=0){
+        const byCol=TEAM_FILL[p.by]
+        ctx.beginPath()
+        ctx.arc(p.x,p.z,CAP_RADIUS+10/this.zoom,-Math.PI/2,-Math.PI/2+Math.PI*2*clamp(p.progress,0,1))
+        ctx.strokeStyle=byCol
+        ctx.lineWidth=4.5/this.zoom
+        ctx.stroke()
+        if(p.base){
+          const pulse=0.35+0.45*Math.abs(Math.sin(now*0.008))
+          ctx.beginPath()
+          ctx.arc(p.x,p.z,CAP_RADIUS+24/this.zoom,0,Math.PI*2)
+          ctx.strokeStyle=`rgba(255,95,70,${pulse})`
+          ctx.lineWidth=3/this.zoom
+          ctx.stroke()
+        }
+      }
+      ctx.restore()
+    }
+  }
+
+  drawQueuedGuns(ctx,state,team){
+    for(const q of state.queue){
+      if(q.kind!=='gun'||q.x==null)continue
+      ctx.save()
+      ctx.strokeStyle=TEAM_LIGHT[team]
+      ctx.lineWidth=2/this.zoom
+      ctx.setLineDash([5/this.zoom,4/this.zoom])
+      ctx.beginPath()
+      ctx.arc(q.x,q.z,Math.max(18,8/this.zoom),0,Math.PI*2)
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  drawOrders(ctx,state,myTeam,selected){
+    const byId=new Map(state.units.map(u=>[u.id,u]))
+    ctx.save()
+    for(const u of state.units){
+      if(u.team!==myTeam||!u.goal)continue
+      const isSel=selected.has(u.id)
+      const tgt=u.target?byId.get(u.target):null
+      ctx.beginPath()
+      ctx.moveTo(u.x,u.z)
+      ctx.lineTo(u.goal.x,u.goal.z)
+      ctx.strokeStyle=isSel?'rgba(245,214,132,0.82)':'rgba(245,214,132,0.28)'
+      ctx.lineWidth=(isSel?2:1.2)/this.zoom
+      ctx.setLineDash([8/this.zoom,6/this.zoom])
+      ctx.stroke()
+      ctx.setLineDash([])
+      if(isSel){
+        ctx.fillStyle='#f3d485'
+        ctx.beginPath()
+        ctx.arc(u.goal.x,u.goal.z,4/this.zoom,0,Math.PI*2)
+        ctx.fill()
+      }
+      if(isSel&&tgt){
+        ctx.beginPath()
+        ctx.moveTo(u.x,u.z)
+        ctx.lineTo(tgt.x,tgt.z)
+        ctx.strokeStyle='rgba(255,105,82,0.75)'
+        ctx.lineWidth=1.8/this.zoom
+        ctx.stroke()
+      }
+    }
+    ctx.restore()
+  }
+
+  drawEffects(ctx,state){
+    for(const e of state.effects){
+      const age=Math.max(0,state.time-e.at)
+      if(e.type==='shot'){
+        const k=clamp(1-age/0.45,0,1)
+        if(k<=0)continue
+        ctx.save()
+        ctx.strokeStyle=`rgba(255,232,148,${k})`
+        ctx.lineWidth=2.3/this.zoom
+        ctx.beginPath()
+        ctx.moveTo(e.x,e.z)
+        ctx.lineTo(e.tx,e.tz)
+        ctx.stroke()
+        ctx.fillStyle=`rgba(255,245,190,${k})`
+        ctx.beginPath()
+        ctx.arc(e.x,e.z,5/this.zoom,0,Math.PI*2)
+        ctx.fill()
+        ctx.restore()
+      }else if(e.type==='hit'){
+        const k=clamp(1-age/0.7,0,1)
+        if(k<=0)continue
+        ctx.save()
+        ctx.strokeStyle=`rgba(255,178,76,${k})`
+        ctx.lineWidth=2.2/this.zoom
+        ctx.beginPath()
+        ctx.arc(e.x,e.z,(8+age*45)/this.zoom,0,Math.PI*2)
+        ctx.stroke()
+        ctx.restore()
+      }else if(e.type==='boom'){
+        const k=clamp(1-age/1.4,0,1)
+        if(k<=0)continue
+        ctx.save()
+        const rad=Math.max(22,(10+age*42)/this.zoom)
+        ctx.fillStyle=`rgba(255,122,42,${k*0.55})`
+        ctx.beginPath()
+        ctx.arc(e.x,e.z,rad,0,Math.PI*2)
+        ctx.fill()
+        ctx.strokeStyle=`rgba(255,220,120,${k})`
+        ctx.lineWidth=2.5/this.zoom
+        ctx.stroke()
+        ctx.restore()
+      }else if(e.type==='warning'){
+        const frac=clamp(age/3,0,1)
+        const pulse=0.5+0.5*Math.sin(age*14)
+        ctx.save()
+        ctx.beginPath()
+        ctx.arc(e.x,e.z,AOE,0,Math.PI*2)
+        ctx.fillStyle=`rgba(235,76,42,${0.18+pulse*0.14})`
+        ctx.fill()
+        ctx.strokeStyle='#ff6b3d'
+        ctx.lineWidth=3/this.zoom
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.arc(e.x,e.z,AOE*(1-frac),0,Math.PI*2)
+        ctx.strokeStyle='rgba(255,235,175,0.85)'
+        ctx.lineWidth=2/this.zoom
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+  }
+
+  drawPreviewRings(ctx,selectedTeam,now){
+    const pulse=0.5+0.5*Math.sin(now*0.004)
+    for(let i=0;i<BASES.length;i++){
+      const b=BASES[i]
+      const sel=i===selectedTeam
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(b.x,b.z,sel?240+pulse*55:170,0,Math.PI*2)
+      ctx.fillStyle=TEAM_FILL[i]+(sel?'2e':'18')
+      ctx.fill()
+      ctx.strokeStyle=sel?'#f4d58a':TEAM_FILL[i]+'cc'
+      ctx.lineWidth=(sel?3.5:2)/this.zoom
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  drawPreviewMarkers(ctx,selectedTeam){
+    for(let i=0;i<POINTS.length;i++){
+      const p=POINTS[i]
+      const pos=this.worldToScreen(p.x,p.z)
+      if(p.base){
+        const sel=i===selectedTeam
+        this.drawBaseBadge(ctx,pos.x,pos.y,p.name,TEAM_FILL[i],sel,false)
+      }else{
+        this.drawSectorBadge(ctx,pos.x,pos.y,p.name,-1,0)
+      }
+    }
+  }
+
+  drawPointMarkers(ctx,state,myTeam,now){
+    for(let i=0;i<state.points.length;i++){
+      const p=state.points[i]
+      const pos=this.worldToScreen(p.x,p.z)
+      if(p.base){
+        const out=state.sides[i]?.out
+        const col=p.owner>=0?TEAM_FILL[p.owner]:'#6e746a'
+        const warn=i===myTeam&&p.progress>0
+        this.drawBaseBadge(ctx,pos.x,pos.y,p.name,col,i===myTeam,out,warn,p.progress,now)
+      }else{
+        this.drawSectorBadge(ctx,pos.x,pos.y,p.name,p.owner,p.progress)
+      }
+    }
+  }
+
+  drawBaseBadge(ctx,x,y,name,color,highlight,out=false,warn=false,progress=0,now=0){
+    ctx.save()
+    const r=highlight?11:9
+    ctx.beginPath()
+    ctx.arc(x,y,r+3,0,Math.PI*2)
+    ctx.fillStyle=warn&&Math.sin(now*0.012)>0?'#d93b2b':'rgba(18,28,24,0.88)'
+    ctx.fill()
+
+    ctx.beginPath()
+    ctx.arc(x,y,r,0,Math.PI*2)
+    ctx.fillStyle=out?'#555c55':color
+    ctx.fill()
+    ctx.strokeStyle=highlight?'#f6d98c':'#f4eed8'
+    ctx.lineWidth=highlight?2.4:1.6
+    ctx.stroke()
+
+    // Factory emblem inside circle
+    ctx.fillStyle='#fff6dc'
+    if(out){
+      ctx.strokeStyle='#fff6dc'
+      ctx.lineWidth=2
+      ctx.beginPath()
+      ctx.moveTo(x-4,y-4);ctx.lineTo(x+4,y+4)
+      ctx.moveTo(x+4,y-4);ctx.lineTo(x-4,y+4)
+      ctx.stroke()
+    }else{
+      ctx.fillRect(x-4.5,y-1,9,5)
+      ctx.fillRect(x-3.5,y-5,2.5,4)
+      ctx.fillRect(x+1,y-4,2.5,3)
+    }
+
+    const label=progress>0?`${name} (${Math.round(progress*100)}%)`:name
+    ctx.font='700 13px Barlow, sans-serif'
+    const tw=ctx.measureText(label).width
+    const px=x-tw/2-8,py=y+r+7
+    ctx.fillStyle=warn?'rgba(148,38,28,0.92)':'rgba(18,28,24,0.88)'
+    ctx.strokeStyle=highlight?'#e5c27b':'rgba(232,220,180,0.45)'
+    ctx.lineWidth=1
+    this.roundRect(ctx,px,py,tw+16,22,4)
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.fillStyle='#f8f1dc'
+    ctx.textAlign='center'
+    ctx.textBaseline='middle'
+    ctx.fillText(label,x,py+11.5)
+    ctx.restore()
+  }
+
+  drawSectorBadge(ctx,x,y,name,owner,progress){
+    ctx.save()
+    const col=owner>=0?TEAM_FILL[owner]:'#cfc49f'
+    ctx.translate(x,y)
+    ctx.rotate(Math.PI/4)
+    ctx.fillStyle='rgba(18,28,24,0.85)'
+    ctx.fillRect(-7,-7,14,14)
+    ctx.fillStyle=col
+    ctx.fillRect(-5,-5,10,10)
+    ctx.strokeStyle='#f8f1dc'
+    ctx.lineWidth=1.3
+    ctx.strokeRect(-5,-5,10,10)
+    ctx.restore()
+
+    ctx.save()
+    const label=progress>0?`${name} ${Math.round(progress*100)}%`:name
+    ctx.font='600 11.5px Barlow, sans-serif'
+    const tw=ctx.measureText(label).width
+    ctx.fillStyle='rgba(18,28,24,0.78)'
+    this.roundRect(ctx,x-tw/2-6,y+11,tw+12,18,3)
+    ctx.fill()
+    ctx.fillStyle='#ebe4ce'
+    ctx.textAlign='center'
+    ctx.textBaseline='middle'
+    ctx.fillText(label,x,y+20.5)
+    ctx.restore()
+  }
+
+  drawUnits(ctx,state,myTeam,selected){
+    const driven=state.driving
+    for(const u of state.units){
+      const pos=this.worldToScreen(u.x,u.z)
+      if(pos.x<-40||pos.y<-40||pos.x>this.width+40||pos.y>this.height+40)continue
+      const isSel=selected.has(u.id)
+      const isHover=this.hoverUnit===u.id
+      const isDriven=driven===u.id
+      const baseScale=clamp(this.zoom*3.6,0.85,1.65)
+      const sz=(u.kind==='heavy'?10.5:u.kind==='scout'?7.5:u.kind==='gun'?9:9)*baseScale
+      const fill=TEAM_FILL[u.team]
+      const light=TEAM_LIGHT[u.team]
+
+      ctx.save()
+      ctx.translate(pos.x,pos.y)
+
+      // Selection / driven halo
+      if(isSel||isDriven){
+        ctx.beginPath()
+        ctx.arc(0,0,sz+6,0,Math.PI*2)
+        ctx.strokeStyle=isDriven?'#fff4c2':'#e5c27b'
+        ctx.lineWidth=isDriven?2.6:2
+        ctx.stroke()
+        if(isDriven){
+          ctx.beginPath()
+          ctx.arc(0,0,sz+10,0,Math.PI*2)
+          ctx.strokeStyle='rgba(255,240,170,0.55)'
+          ctx.lineWidth=1.3
+          ctx.stroke()
+        }
+      }else if(isHover){
+        ctx.beginPath()
+        ctx.arc(0,0,sz+4,0,Math.PI*2)
+        ctx.strokeStyle='rgba(255,255,255,0.65)'
+        ctx.lineWidth=1.4
+        ctx.stroke()
+      }
+
+      // Drop shadow
+      ctx.fillStyle='rgba(10,16,12,0.42)'
+      ctx.beginPath()
+      ctx.arc(1.5,2.5,sz+1,0,Math.PI*2)
+      ctx.fill()
+
+      // Hull
+      if(u.kind==='gun'){
+        ctx.beginPath()
+        for(let k=0;k<6;k++){
+          const a=k*Math.PI/3
+          const gx=Math.cos(a)*sz,gy=Math.sin(a)*sz
+          if(k===0)ctx.moveTo(gx,gy);else ctx.lineTo(gx,gy)
+        }
+        ctx.closePath()
+        ctx.fillStyle='#5f6257'
+        ctx.fill()
+        ctx.strokeStyle='#151d1a'
+        ctx.lineWidth=1.8
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.arc(0,0,sz*0.64,0,Math.PI*2)
+        ctx.fillStyle=fill
+        ctx.fill()
+        ctx.strokeStyle='#f5edd3'
+        ctx.lineWidth=1.2
+        ctx.stroke()
+      }else{
+        ctx.save()
+        // Heading uses (sin yaw, cos yaw) in (x,z)
+        ctx.rotate(-u.yaw)
+        const w=sz*(u.kind==='heavy'?1.28:u.kind==='scout'?0.98:1.12)
+        const l=sz*(u.kind==='heavy'?1.56:u.kind==='scout'?1.34:1.44)
+        // Tracks
+        ctx.fillStyle='#1d2420'
+        ctx.fillRect(-w*0.62,-l*0.52,w*0.24,l*1.04)
+        ctx.fillRect(w*0.38,-l*0.52,w*0.24,l*1.04)
+        // Hull body
+        ctx.fillStyle=fill
+        ctx.strokeStyle='#131c18'
+        ctx.lineWidth=1.6
+        if(u.kind==='scout'){
+          ctx.beginPath()
+          ctx.moveTo(0,l*0.56)
+          ctx.lineTo(w*0.48,0)
+          ctx.lineTo(w*0.36,-l*0.5)
+          ctx.lineTo(-w*0.36,-l*0.5)
+          ctx.lineTo(-w*0.48,0)
+          ctx.closePath()
+          ctx.fill()
+          ctx.stroke()
+        }else{
+          this.roundRect(ctx,-w*0.48,-l*0.48,w*0.96,l*0.96,2.2)
+          ctx.fill()
+          ctx.stroke()
+        }
+        ctx.restore()
+      }
+
+      // Turret & barrel
+      ctx.save()
+      ctx.rotate(-u.turret)
+      const barrelLen=sz*(u.kind==='heavy'?1.35:u.kind==='scout'?0.95:1.15)
+      ctx.strokeStyle='#131c18'
+      ctx.lineWidth=u.kind==='heavy'?4.4:3.2
+      ctx.lineCap='round'
+      ctx.beginPath()
+      ctx.moveTo(0,0);ctx.lineTo(0,barrelLen)
+      ctx.stroke()
+      ctx.strokeStyle='#f3ebd1'
+      ctx.lineWidth=u.kind==='heavy'?2.2:1.5
+      ctx.beginPath()
+      ctx.moveTo(0,0);ctx.lineTo(0,barrelLen)
+      ctx.stroke()
+
+      ctx.beginPath()
+      ctx.arc(0,0,sz*0.44,0,Math.PI*2)
+      ctx.fillStyle=light
+      ctx.fill()
+      ctx.strokeStyle='#131c18'
+      ctx.lineWidth=1.4
+      ctx.stroke()
+      ctx.restore()
+
+      // Health bar if damaged or selected
+      if(u.hp<u.maxHp||isSel||isHover){
+        const bw=Math.max(22,sz*2.3),bh=4
+        const frac=clamp(u.hp/u.maxHp,0,1)
+        const by=-sz-11
+        ctx.fillStyle='rgba(14,20,17,0.85)'
+        ctx.fillRect(-bw/2-1,by-1,bw+2,bh+2)
+        ctx.fillStyle=frac>0.5?'#6cd07d':frac>0.25?'#e8b84b':'#e25241'
+        ctx.fillRect(-bw/2,by,bw*frac,bh)
+      }
+
+      ctx.restore()
+    }
+  }
+
+  drawPings(ctx,now){
+    this.pings=this.pings.filter(p=>now-p.at<650)
+    for(const p of this.pings){
+      const t=(now-p.at)/650
+      const pos=this.worldToScreen(p.x,p.z)
+      ctx.save()
+      ctx.strokeStyle=p.color
+      ctx.globalAlpha=1-t
+      ctx.lineWidth=2.2
+      ctx.beginPath()
+      ctx.arc(pos.x,pos.y,6+t*26,0,Math.PI*2)
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  drawMarquee(ctx,m){
+    const x=Math.min(m.x0,m.x1),y=Math.min(m.y0,m.y1)
+    const w=Math.abs(m.x1-m.x0),h=Math.abs(m.y1-m.y0)
+    ctx.save()
+    ctx.fillStyle='rgba(229,194,123,0.16)'
+    ctx.strokeStyle='#e5c27b'
+    ctx.lineWidth=1.5
+    ctx.fillRect(x,y,w,h)
+    ctx.strokeRect(x,y,w,h)
+    ctx.restore()
+  }
+
+  renderRadar(radarCanvas,state,myTeam,drivenId,aimYaw){
+    if(!radarCanvas||!state)return
+    const ctx=radarCanvas.getContext('2d')
+    const w=radarCanvas.width,h=radarCanvas.height
+    const s=w/SIZE
+    ctx.clearRect(0,0,w,h)
+    ctx.fillStyle='#969a6f'
+    ctx.fillRect(0,0,w,h)
+    if(this.atlasReady){
+      // Crop playable 2400x2400 region at (960, 240) from 4320x2880 atlas
+      ctx.drawImage(this.atlas,960,240,2400,2400,0,0,w,h)
+    }
+
+    // Fog on radar (updated live while driving)
+    const side=state.sides[myTeam]
+    if(state.winner===null&&side&&!side.out){
+      this.updateFog(state,myTeam)
+      ctx.drawImage(this.fogCanvas,0,0,w,h)
+    }
+
+    // Effects (warning circles & booms)
+    for(const e of state.effects){
+      if(e.type==='warning'){
+        ctx.save()
+        ctx.beginPath()
+        ctx.arc(e.x*s,e.z*s,AOE*s,0,Math.PI*2)
+        ctx.fillStyle='rgba(240,86,44,0.32)'
+        ctx.fill()
+        ctx.strokeStyle='#ff7440'
+        ctx.lineWidth=2
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+
+    // Points
+    for(const p of state.points){
+      const px=p.x*s,pz=p.z*s
+      ctx.beginPath()
+      ctx.arc(px,pz,p.base?8:5,0,Math.PI*2)
+      ctx.fillStyle=p.owner>=0?TEAM_FILL[p.owner]:'#e5d7ac'
+      ctx.fill()
+      ctx.strokeStyle='#16201c'
+      ctx.lineWidth=2
+      ctx.stroke()
+    }
+
+    // Units
+    let driven=null
+    for(const u of state.units){
+      if(u.id===drivenId)driven=u
+      const ux=u.x*s,uz=u.z*s
+      ctx.beginPath()
+      ctx.arc(ux,uz,u.id===drivenId?6:4.2,0,Math.PI*2)
+      ctx.fillStyle=u.id===drivenId?'#fff4bf':TEAM_FILL[u.team]
+      ctx.fill()
+      ctx.strokeStyle='#111a16'
+      ctx.lineWidth=1.5
+      ctx.stroke()
+    }
+
+    // Driven unit view cone
+    if(driven){
+      const ux=driven.x*s,uz=driven.z*s
+      ctx.save()
+      ctx.translate(ux,uz)
+      ctx.rotate(-aimYaw)
+      ctx.beginPath()
+      ctx.moveTo(0,0)
+      ctx.lineTo(-26,64)
+      ctx.lineTo(26,64)
+      ctx.closePath()
+      ctx.fillStyle='rgba(255,244,191,0.24)'
+      ctx.fill()
+      ctx.restore()
+    }
+  }
+
+  roundRect(ctx,x,y,w,h,r){
+    ctx.beginPath()
+    ctx.moveTo(x+r,y)
+    ctx.arcTo(x+w,y,x+w,y+h,r)
+    ctx.arcTo(x+w,y+h,x,y+h,r)
+    ctx.arcTo(x,y+h,x,y,r)
+    ctx.arcTo(x,y,x+w,y,r)
+    ctx.closePath()
+  }
+}

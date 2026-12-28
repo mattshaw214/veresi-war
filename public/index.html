@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veresi War</title>
+<link rel="icon" href="/icon.svg">
+<link rel="preload" href="/data/atlas.webp" as="image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<canvas id="map" aria-label="Battlefield map of Veresegyház, Erdőkertes and Szada"></canvas>
+<canvas id="world" hidden></canvas>
+<aside id="home" class="panel">
+  <header class="brand">
+    <div class="eyebrow country"><i class="flag"></i>Pest County, Hungary</div>
+    <h1>VERESI <em>WAR</em></h1>
+    <p>Real-time strategy <b>·</b> 1–3 players</p>
+  </header>
+  <div id="pick">
+    <div class="eyebrow lined" id="pickTitle">Choose your village</div>
+    <div id="villages"></div>
+  </div>
+  <div id="homeButtons">
+    <button class="gold wide" id="solo"><i data-i="play"></i>Play solo</button>
+    <div class="pair">
+      <button id="create"><i data-i="plus"></i>Host game</button>
+      <button id="join"><i data-i="join"></i>Join game</button>
+    </div>
+  </div>
+  <form id="enter" hidden>
+    <label class="eyebrow" for="code">Room code</label>
+    <div class="row"><input id="code" maxlength="6" placeholder="6 characters" autocomplete="off" required><button class="gold">Find room</button></div>
+    <button class="back" type="button">Back</button>
+  </form>
+  <div id="joining" hidden><button class="gold wide" id="claim">Join battle</button><button class="back">Back</button></div>
+  <div id="lobby" hidden>
+    <div class="eyebrow lined">Game room</div>
+    <div id="roomCode"></div>
+    <div id="roster"></div>
+    <label class="eyebrow" for="invite" id="linkLabel">Invite link</label>
+    <div class="row"><input id="invite" readonly><button id="copy" aria-label="Copy invitation"><i data-i="copy"></i></button></div>
+    <p id="network"></p>
+    <button class="gold wide" id="start">Start battle<i data-i="arrow"></i></button>
+    <p id="waiting">Waiting for the host to start</p>
+    <button id="leave">Leave room</button>
+  </div>
+</aside>
+<div id="tools">
+  <button id="guide"><i data-i="book"></i><span>Field guide</span></button>
+  <button id="sound" title="Toggle sound" aria-label="Toggle sound"><i data-i="vol"></i></button>
+  <button id="full" title="Fullscreen" aria-label="Fullscreen"><i data-i="full"></i></button>
+</div>
+<div id="command" hidden>
+  <div id="intel" class="hud">
+    <span id="badge"></span><div><h2 id="myTown"></h2><small id="status"></small></div>
+    <span id="funds"></span>
+    <span id="elapsed"></span>
+  </div>
+  <div id="goal" class="hud"></div>
+  <div id="zooms" class="hud">
+    <button id="zoomIn" title="Zoom in"><i data-i="plus"></i></button>
+    <button id="zoomOut" title="Zoom out"><i data-i="minus"></i></button>
+    <button id="recenter" title="Show the full map"><i data-i="pin"></i></button>
+  </div>
+  <section id="orders" class="hud">
+    <div id="selection"><div class="eyebrow">Command</div><h3 id="selectionTitle"></h3><span id="unitInfo"></span></div>
+    <div id="actions"><button id="all" title="Select all mobile units (A)">Select all</button><button id="stop" title="Hold position (H)">Hold</button><button id="drive" class="gold">Drive <kbd>Tab</kbd></button></div>
+  </section>
+  <section id="production" class="hud">
+    <div class="eyebrow" id="factoryTitle">Production <span id="count"></span></div>
+    <div id="builds"></div><div id="queue"></div>
+  </section>
+  <button id="strike" hidden></button>
+  <div id="hint"></div>
+</div>
+<div id="wheel" hidden>
+  <div id="driver" class="hud"></div>
+  <div id="labels"></div>
+  <div id="reticle"><b></b><small></small></div>
+  <button id="return" class="gold"><i data-i="map"></i>Map <kbd>Tab</kbd></button>
+  <canvas id="radar" width="400" height="400"></canvas>
+  <div id="driveHelp" class="hud">WASD &nbsp; Drive　·　Mouse &nbsp; Aim　·　Click &nbsp; Fire　·　Shift &nbsp; Scope</div>
+</div>
+<div id="toast" hidden></div>
+<div id="connecting" hidden>Reconnecting…</div>
+<dialog id="manual" closedby="any" aria-label="Field guide">
+  <div class="eyebrow country"><i class="flag"></i>Veresi War</div>
+  <button class="dismiss" aria-label="Close guide"><i data-i="close"></i></button>
+  <h2>Field guide</h2>
+  <p>Be the last village standing. Hold an enemy factory uncontested for <strong>18 seconds</strong> or destroy every enemy tank and scout to eliminate that village. Defend yours the same way.</p>
+  <h3>Command the map</h3>
+  <p>Click a tank or drag a selection. Use <kbd>A</kbd> for all tanks, <kbd>Shift</kbd> to add to a group. Right-click a destination or an enemy to give orders. Crews fire on their own. Press <kbd>H</kbd> to hold. Scroll to zoom and drag with the middle button or spacebar to pan.</p>
+  <p>Hold a supply point for 7 seconds to earn an extra 0.65 supply per second. Buy vehicles anytime. Place a bunker near your factory or a captured point. Click a queued item to cancel. Hills can hide enemies from view.</p>
+  <h3>Take the wheel</h3>
+  <p>Double-click a tank or use <kbd>Tab</kbd>. Drive with <kbd>WASD</kbd>, move the mouse to aim, and fire with left click or <kbd>Space</kbd>. The gun adjusts elevation. Hold <kbd>Shift</kbd> for the scope. Press <kbd>Tab</kbd> to return to the map. The battle keeps going.</p>
+  <h3>Play together</h3>
+  <p>Choose Host game and share the invitation. Friends open it in a desktop browser and choose an open village. Computers fill empty seats. Reload to reconnect.</p>
+  <footer>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> (ODbL). Terrain from <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">Mapzen</a>. Produced using Copernicus data and information funded by the European Union – EU-DEM layers.</footer>
+  <button id="quit">Leave match</button>
+</dialog>
+<dialog id="result"><div class="eyebrow">After action</div><h2></h2><p></p><button class="gold wide" id="again">Play again</button><button id="exit">Main menu</button></dialog>
+<script type="module" src="/app.js"></script>
+</body></html>

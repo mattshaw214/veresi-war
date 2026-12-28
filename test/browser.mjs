@@ -1,0 +1,62 @@
+import {chromium} from 'playwright'
+import {startServer} from '../server.mjs'
+import assert from 'node:assert/strict'
+import {mkdir} from 'node:fs/promises'
+await mkdir('test/results',{recursive:true})
+const host=await startServer({port:0})
+const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']})
+const failures=[]
+const screen=(page,name)=>page.screenshot({path:'test/results/'+name+'.png',timeout:15000})
+async function open(url=host.url,width=1440,height=900){
+  const p=await browser.newPage({viewport:{width,height}})
+  p.setDefaultTimeout(7500)
+  p.on('pageerror',e=>failures.push(e.message))
+  p.on('console',e=>{if(e.type()==='error')failures.push(e.text())})
+  await p.goto(url)
+  await p.waitForSelector('#home:visible')
+  await p.evaluate(()=>document.fonts.ready)
+  await p.waitForTimeout(600)
+  return p
+}
+try{
+  const a=await open()
+  await screen(a,'home')
+  await a.click('#create')
+  await a.waitForSelector('#invite:visible')
+  const join=await a.locator('#invite').inputValue()
+  const b=await open(join,1280,720)
+  await b.click('[data-team="1"]')
+  await b.click('#claim')
+  const c=await open(join,1100,700)
+  await c.click('[data-team="2"]')
+  await c.click('#claim')
+  await a.waitForTimeout(400)
+  await screen(a,'lobby')
+  await a.click('#start')
+  for(const p of [a,b,c])await p.waitForSelector('#command:visible')
+  await a.click('[data-build="tank"]')
+  await a.waitForSelector('#queue button')
+  await a.click('#all')
+  await a.locator('#map').click({button:'right',position:{x:810,y:370}})
+  await a.waitForTimeout(600)
+  await screen(a,'strategy')
+  await screen(b,'laptop')
+  await a.click('#drive')
+  await a.waitForSelector('#wheel:visible')
+  await a.waitForTimeout(1600)
+  await a.keyboard.down('w')
+  await a.waitForTimeout(900)
+  await screen(a,'tank')
+  await a.keyboard.up('w')
+  await a.keyboard.press('Space')
+  await a.waitForTimeout(260)
+  await a.keyboard.press('Tab')
+  await a.waitForSelector('#command:visible')
+  await c.reload()
+  await c.waitForSelector('#command:visible')
+  assert.deepEqual(failures,[])
+  console.log('Three browser seats, invitations, map orders, production, tank view, fire and reconnect passed.')
+}finally{
+  if(failures.length)console.error(failures)
+  await browser.close();host.close()
+}

@@ -1,0 +1,1215 @@
+import {BASES,SIZE,clamp,distance} from './world.js'
+import {TYPES,LIMIT,GUN_LIMIT} from './rules.js'
+import {icon,shield,vehicle} from './art.js'
+import {MapView} from './map.js'
+import {Drive} from './drive.js'
+
+const $=id=>document.getElementById(id)
+const SEAT_KEY='veresi.seat'
+const BONUS=[
+  'Higher factory supply (+31%)',
+  'Warned area artillery barrage',
+  'High-ground long-range spotting'
+]
+const SHORT_NAME={tank:'Medium',scout:'Scout',heavy:'Heavy',gun:'Bunker'}
+const TEAM_COLOR=['#418fc1','#dc6047','#4da27b']
+
+const delta=a=>Math.atan2(Math.sin(a),Math.cos(a))
+const lerpAngle=(a,b,t)=>delta(a+delta(b-a)*t)
+const fmtTime=s=>{
+  const m=Math.floor(s/60),r=Math.floor(s%60)
+  return `${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}`
+}
+
+// Hydrate declarative icon placeholders from art.js
+for(const el of document.querySelectorAll('i[data-i]')){
+  el.outerHTML=icon(el.dataset.i)
+}
+
+// Lightweight synthesized Web Audio SFX
+class Sound{
+  constructor(){
+    this.enabled=true
+    this.ctx=null
+    this.seen=new Set()
+  }
+  unlock(){
+    if(!this.enabled)return
+    if(!this.ctx){
+      const AC=window.AudioContext||window.webkitAudioContext
+      if(AC)this.ctx=new AC()
+    }
+    if(this.ctx?.state==='suspended')this.ctx.resume().catch(()=>{})
+  }
+  toggle(){
+    this.enabled=!this.enabled
+    $('sound').innerHTML=icon(this.enabled?'vol':'mute')
+    if(this.enabled)this.unlock()
+  }
+  play(kind,gain=0.18){
+    if(!this.enabled||!this.ctx||this.ctx.state!=='running')return
+    const t=this.ctx.currentTime
+    if(kind==='shot'||kind==='boom'||kind==='hit'){
+      const dur=kind==='boom'?0.55:kind==='shot'?0.22:0.16
+      const buf=this.ctx.createBuffer(1,Math.floor(this.ctx.sampleRate*dur),this.ctx.sampleRate)
+      const data=buf.getChannelData(0)
+      for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*Math.exp(-i/(data.length*(kind==='boom'?0.32:0.2)))
+      const src=this.ctx.createBufferSource()
+      src.buffer=buf
+      const filter=this.ctx.createBiquadFilter()
+      filter.type='lowpass'
+      filter.frequency.setValueAtTime(kind==='boom'?420:kind==='shot'?950:700,t)
+      const g=this.ctx.createGain()
+      g.gain.setValueAtTime(gain*(kind==='boom'?1.3:1),t)
+      g.gain.exponentialRampToValueAtTime(0.001,t+dur)
+      src.connect(filter).connect(g).connect(this.ctx.destination)
+      src.start(t)
+      if(kind==='shot'||kind==='boom'){
+        const osc=this.ctx.createOscillator()
+        const og=this.ctx.createGain()
+        osc.type='triangle'
+        osc.frequency.setValueAtTime(kind==='boom'?92:135,t)
+        osc.frequency.exponentialRampToValueAtTime(32,t+(kind==='boom'?0.38:0.15))
+        og.gain.setValueAtTime(gain*0.9,t)
+        og.gain.exponentialRampToValueAtTime(0.001,t+(kind==='boom'?0.4:0.17))
+        osc.connect(og).connect(this.ctx.destination)
+        osc.start(t);osc.stop(t+0.42)
+      }
+    }else if(kind==='warning'){
+      for(let i=0;i<2;i++){
+        const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
+        osc.type='sawtooth'
+        osc.frequency.setValueAtTime(i?520:660,t+i*0.18)
+        g.gain.setValueAtTime(0.06,t+i*0.18)
+        g.gain.exponentialRampToValueAtTime(0.001,t+i*0.18+0.15)
+        osc.connect(g).connect(this.ctx.destination)
+        osc.start(t+i*0.18);osc.stop(t+i*0.18+0.16)
+      }
+    }else if(kind==='chime'){
+      for(const [i,f] of [392,493.88,587.33].entries()){
+        const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
+        osc.type='triangle'
+        osc.frequency.setValueAtTime(f,t+i*0.07)
+        g.gain.setValueAtTime(0.08,t+i*0.07)
+        g.gain.exponentialRampToValueAtTime(0.001,t+i*0.07+0.35)
+        osc.connect(g).connect(this.ctx.destination)
+        osc.start(t+i*0.07);osc.stop(t+i*0.07+0.38)
+      }
+    }
+  }
+  syncEffects(state,focus){
+    if(!state)return
+    if(this.seen.size>400)this.seen.clear()
+    for(const e of state.effects){
+      if(this.seen.has(e.id))continue
+      this.seen.add(e.id)
+      if(state.time-e.at>0.6&&e.type!=='warning')continue
+      const d=focus?distance(focus,e):0
+      const att=focus?clamp(1-d/2600,0.18,1):0.55
+      this.play(e.type,0.16*att)
+    }
+  }
+}
+
+const sfx=new Sound()
+const map=new MapView($('map'))
+const radarCanvas=$('radar')
+const worldCanvas=$('world')
+
+// App state
+let ws=null
+let outbox=[]
+let reconnectTimer=null
+let reconnectDelay=500
+let intentionalClose=false
+let resuming=false
+
+let screen='home' // 'home' | 'enter' | 'joining' | 'lobby' | 'battle'
+let selectedTeam=0
+let inspectInfo=null // {code, seats:[bool,bool,bool]}
+let seat=null // {team, token, host, code, lanUrl, solo}
+let lobbySeats=[false,false,false]
+let connectedSeats=[false,false,false]
+
+let prevState=null
+let currState=null
+let stateAt=0
+let interpState=null
+
+let selected=new Set()
+let placeMode=null // null | 'gun' | 'barrage'
+let resultShownFor=null
+let toastTimer=null
+let copyTimer=null
+
+// 3D driving state
+let drive=null
+let groundPromise=null
+let groundCanvas=null
+let driveId=null
+let aimYaw=0
+let pitch=-0.08
+let zoomScope=false
+let keys=new Set()
+let fireQueued=false
+let mouseDownWorld=false
+let lastInputAt=0
+let labelPool=[]
+
+// Toast helper
+function toast(msg,ms=3200){
+  const el=$('toast')
+  el.textContent=msg
+  el.hidden=false
+  clearTimeout(toastTimer)
+  toastTimer=setTimeout(()=>{el.hidden=true},ms)
+}
+
+function saveSeat(s){
+  try{sessionStorage.setItem(SEAT_KEY,JSON.stringify({code:s.code,token:s.token,team:s.team}))}catch{}
+}
+function loadSeat(){
+  try{
+    const raw=sessionStorage.getItem(SEAT_KEY)
+    return raw?JSON.parse(raw):null
+  }catch{return null}
+}
+function clearSeat(){
+  try{sessionStorage.removeItem(SEAT_KEY)}catch{}
+}
+
+// Build village picker buttons
+function renderVillages(){
+  const container=$('villages')
+  const taken=screen==='joining'&&inspectInfo?inspectInfo.seats:[false,false,false]
+  if(taken[selectedTeam]){
+    const open=taken.findIndex(v=>!v)
+    if(open>=0)selectedTeam=open
+  }
+  container.innerHTML=BASES.map((b,i)=>{
+    const disabled=!!taken[i]
+    const active=!disabled&&selectedTeam===i
+    return `<button type="button" class="village${active?' active':''}" data-team="${i}"${disabled?' disabled':''}>
+      ${shield(i)}
+      <span><strong>${b.name}</strong><small>${disabled?'Claimed by another player':BONUS[i]}</small></span>
+      <i class="radio">${active?icon('check'):''}</i>
+    </button>`
+  }).join('')
+  if(screen==='joining'){
+    const anyOpen=taken.some(v=>!v)
+    $('claim').disabled=!anyOpen||!!taken[selectedTeam]
+  }
+}
+
+// Build production buttons once
+function initProductionButtons(){
+  const container=$('builds')
+  container.innerHTML=Object.entries(TYPES).map(([kind,t])=>
+    `<button type="button" data-build="${kind}" title="${t.name} (${t.cost} supply, ${t.seconds}s)">
+      ${vehicle(kind)}
+      <span>${SHORT_NAME[kind]}</span>
+      <b>${t.cost}</b>
+    </button>`
+  ).join('')
+}
+
+function updateHomeView(){
+  const inBattle=screen==='battle'
+  $('home').hidden=inBattle
+  if(!inBattle){
+    $('command').hidden=true
+    $('wheel').hidden=true
+    $('world').hidden=true
+    $('map').hidden=false
+    $('pick').hidden=screen!=='home'&&screen!=='joining'
+    $('homeButtons').hidden=screen!=='home'
+    $('enter').hidden=screen!=='enter'
+    $('joining').hidden=screen!=='joining'
+    $('lobby').hidden=screen!=='lobby'
+    $('pickTitle').textContent=screen==='joining'&&inspectInfo
+      ?`Join room ${inspectInfo.code}`
+      :'Choose your village'
+    renderVillages()
+    if(screen==='lobby'&&seat)renderLobby()
+    const panelW=$('home').getBoundingClientRect().width
+    map.fit(window.innerWidth>545?panelW:0)
+  }
+  $('quit').hidden=!seat
+}
+
+function renderLobby(){
+  if(!seat)return
+  $('roomCode').textContent=seat.code
+  $('roster').innerHTML=BASES.map((b,i)=>{
+    const human=lobbySeats[i]
+    const tag=i===seat.team
+      ?(i===seat.host?'You · Host':'You')
+      :human?(i===seat.host?'Host':'Ready'):'Bot'
+    return `<div class="player">${shield(i)}<span>${b.name}</span><small>${tag}</small></div>`
+  }).join('')
+  const base=seat.lanUrl||location.origin
+  const link=`${base}/?room=${seat.code}`
+  $('invite').value=link
+  $('network').textContent=seat.lanUrl
+    ?'Share this link with friends on the same Wi-Fi.'
+    :/^(127\.0\.0\.1|localhost)$/.test(location.hostname)
+      ?'Local session only. Launch Play Veresi War.command or run with --lan for Wi-Fi play.'
+      :'Share this link with friends on the same network.'
+  const isHost=seat.team===seat.host
+  $('start').hidden=!isHost
+  $('waiting').hidden=isHost
+}
+
+function ensureGround(){
+  if(groundCanvas)return Promise.resolve(groundCanvas)
+  if(groundPromise)return groundPromise
+  groundPromise=new Promise((resolve,reject)=>{
+    const img=new Image()
+    img.decoding='async'
+    img.src='/data/ground.webp'
+    img.onload=()=>{
+      const c=document.createElement('canvas')
+      c.width=3072;c.height=3072
+      c.getContext('2d').drawImage(img,0,0,3072,3072)
+      groundCanvas=c
+      resolve(c)
+    }
+    img.onerror=()=>reject(new Error('Failed to load terrain ground texture'))
+  })
+  return groundPromise
+}
+
+async function ensureDrive(){
+  if(drive)return drive
+  const gc=await ensureGround()
+  if(!drive)drive=new Drive(worldCanvas,gc)
+  return drive
+}
+
+function enterBattleView(){
+  const wasBattle=screen==='battle'
+  screen='battle'
+  updateHomeView()
+  if(!wasBattle){
+    map.fit(0)
+    ensureGround().catch(()=>{})
+  }
+  syncModeVisibility()
+}
+
+function syncModeVisibility(){
+  if(screen!=='battle')return
+  const driving=currState?.driving!=null
+  $('command').hidden=driving
+  $('map').hidden=driving
+  $('wheel').hidden=!driving
+  $('world').hidden=!driving
+  if(driving){
+    if(driveId!==currState.driving){
+      driveId=currState.driving
+      const u=currState.units.find(v=>v.id===driveId)
+      if(u){
+        aimYaw=u.turret
+        pitch=-0.08
+      }
+      zoomScope=false
+      keys.clear()
+      fireQueued=false
+      ensureDrive().then(d=>d.resize()).catch(e=>toast(e.message))
+    }else if(drive){
+      drive.resize()
+    }
+  }else{
+    if(driveId!=null){
+      driveId=null
+      zoomScope=false
+      keys.clear()
+      fireQueued=false
+      if(document.pointerLockElement===worldCanvas){
+        document.exitPointerLock?.()
+      }
+    }
+  }
+}
+
+// WebSocket lifecycle
+function connectWS(){
+  if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return
+  const proto=location.protocol==='https:'?'wss://':'ws://'
+  ws=new WebSocket(proto+location.host+'/ws')
+  ws.addEventListener('open',()=>{
+    reconnectDelay=500
+    $('connecting').hidden=true
+    while(outbox.length)ws.send(JSON.stringify(outbox.shift()))
+    if(seat){
+      resuming=true
+      send({type:'resume',code:seat.code,token:seat.token})
+    }
+  })
+  ws.addEventListener('message',ev=>{
+    let m
+    try{m=JSON.parse(ev.data)}catch{return}
+    handleMessage(m)
+  })
+  ws.addEventListener('close',ev=>{
+    ws=null
+    if(intentionalClose){intentionalClose=false;return}
+    if(ev.code===4001){
+      toast('This seat was resumed in another tab.')
+      resetToHome(false)
+      return
+    }
+    if(seat){
+      $('connecting').hidden=false
+      clearTimeout(reconnectTimer)
+      reconnectTimer=setTimeout(()=>{
+        reconnectDelay=Math.min(5000,reconnectDelay*1.5)
+        connectWS()
+      },reconnectDelay)
+    }
+  })
+}
+
+function send(msg){
+  if(ws?.readyState===WebSocket.OPEN){
+    ws.send(JSON.stringify(msg))
+  }else{
+    outbox.push(msg)
+    connectWS()
+  }
+}
+
+function resetToHome(notifyServer=true){
+  if(notifyServer&&seat)send({type:'leave'})
+  clearSeat()
+  seat=null
+  inspectInfo=null
+  prevState=currState=interpState=null
+  selected.clear()
+  placeMode=null
+  driveId=null
+  resultShownFor=null
+  $('connecting').hidden=true
+  if($('result').open)$('result').close()
+  if($('manual').open)$('manual').close()
+  if(location.search)history.replaceState(null,'',location.pathname)
+  screen='home'
+  updateHomeView()
+}
+
+function handleMessage(m){
+  if(m.type==='error'){
+    if(resuming){
+      resuming=false
+      clearSeat()
+      seat=null
+      const paramRoom=new URLSearchParams(location.search).get('room')
+      if(paramRoom){
+        send({type:'inspect',code:paramRoom})
+      }else{
+        screen='home'
+        updateHomeView()
+      }
+      return
+    }
+    toast(m.message)
+    if(screen==='joining'){
+      screen='home'
+      updateHomeView()
+    }
+    return
+  }
+
+  if(m.type==='info'){
+    inspectInfo={code:m.code,seats:m.seats}
+    screen='joining'
+    updateHomeView()
+    return
+  }
+
+  if(m.type==='seat'){
+    resuming=false
+    seat={team:m.team,token:m.token,host:m.host,code:m.code,lanUrl:m.lanUrl,solo:m.solo}
+    saveSeat(seat)
+    if(!currState&&!seat.solo){
+      screen='lobby'
+      updateHomeView()
+    }
+    return
+  }
+
+  if(m.type==='lobby'){
+    if(!seat)return
+    seat.host=m.host
+    lobbySeats=m.seats
+    currState=prevState=interpState=null
+    resultShownFor=null
+    if($('result').open)$('result').close()
+    screen='lobby'
+    updateHomeView()
+    return
+  }
+
+  if(m.type==='state'){
+    if(!seat)return
+    const prevWinner=currState?.winner??null
+    const prevTime=currState?.time??0
+    seat.host=m.host
+    connectedSeats=m.connected||[false,false,false]
+    // Reset interpolation on rematch
+    if(!currState||m.state.time<prevTime){
+      prevState=m.state
+      selected.clear()
+      placeMode=null
+      resultShownFor=null
+      if($('result').open)$('result').close()
+    }else{
+      prevState=currState
+    }
+    currState=m.state
+    stateAt=performance.now()
+
+    // Prune dead units from selection
+    const aliveIds=new Set(currState.units.filter(u=>u.team===seat.team&&u.kind!=='gun').map(u=>u.id))
+    for(const id of [...selected])if(!aliveIds.has(id))selected.delete(id)
+
+    enterBattleView()
+    syncModeVisibility()
+    updateHUD()
+
+    // SFX
+    const focus=driveId!=null
+      ?currState.units.find(u=>u.id===driveId)
+      :{x:map.cx,z:map.cz}
+    sfx.syncEffects(currState,focus)
+
+    // Victory / defeat dialog
+    if(currState.winner!==null&&resultShownFor!==currState.time&&prevWinner===null){
+      resultShownFor=currState.time
+      showResult()
+    }else if(currState.winner!==null&&!$('result').open&&resultShownFor===null){
+      resultShownFor=currState.time
+      showResult()
+    }else if(currState.winner!==null&&$('result').open){
+      updateResultButtons()
+    }
+  }
+}
+
+function showResult(){
+  if(!currState||!seat)return
+  if(currState.driving!=null)send({type:'drive',id:null})
+  sfx.play('chime')
+  const dlg=$('result')
+  const w=currState.winner
+  dlg.querySelector('h2').textContent=w===-1
+    ?'Mutual destruction'
+    :w===seat.team
+      ?`Victory — ${BASES[w].name}`
+      :`${BASES[w].name} wins`
+  const summary=BASES.map((b,i)=>{
+    const s=currState.sides[i]
+    return `${b.name}: ${s.out?(s.reason||'Eliminated'):'Standing'}`
+  }).join(' · ')
+  dlg.querySelector('p').textContent=`Match lasted ${fmtTime(currState.time)}. ${summary}.`
+  updateResultButtons()
+  if(!dlg.open)dlg.showModal()
+}
+
+function updateResultButtons(){
+  if(!seat)return
+  const isHost=seat.team===seat.host
+  $('again').disabled=!isHost
+  $('again').textContent=isHost?'Play again':'Waiting for host…'
+}
+
+// Update Command & Driver HUDs
+function updateHUD(){
+  if(!currState||!seat)return
+  const team=seat.team
+  const mySide=currState.sides[team]
+  const myUnits=currState.units.filter(u=>u.team===team)
+  const mobiles=myUnits.filter(u=>u.kind!=='gun')
+  const guns=myUnits.filter(u=>u.kind==='gun')
+  const queuedMobile=currState.queue.filter(q=>q.kind!=='gun').length
+  const queuedGuns=currState.queue.filter(q=>q.kind==='gun').length
+  const sectors=currState.points.filter(p=>!p.base&&p.owner===team).length
+
+  // Top-left intel bar
+  if($('badge').dataset.team!==String(team)){
+    $('badge').dataset.team=String(team)
+    $('badge').innerHTML=shield(team)
+  }
+  $('myTown').textContent=BASES[team].name
+  $('status').textContent=mySide.out
+    ?`Eliminated · ${mySide.reason}`
+    :`${sectors} ${sectors===1?'sector':'sectors'} · ${mobiles.length} ${mobiles.length===1?'vehicle':'vehicles'}`
+  $('funds').innerHTML=`${currState.supply} <small>+${currState.income.toFixed(2)}/s</small>`
+  $('elapsed').textContent=fmtTime(currState.time)
+
+  // Objective / warning banner
+  const goalEl=$('goal')
+  const myBase=currState.points[team]
+  const capEnemy=currState.points.find((p,i)=>p.base&&i!==team&&p.by===team&&p.progress>0)
+  const incomingWarn=currState.effects.find(e=>e.type==='warning'&&e.team!==team)
+  goalEl.classList.remove('danger')
+  if(mySide.out){
+    goalEl.textContent=`Eliminated (${mySide.reason}) — watching remaining battle`
+  }else if(myBase.progress>0&&myBase.by>=0){
+    goalEl.classList.add('danger')
+    goalEl.textContent=`ALERT: ${BASES[myBase.by].name} capturing your factory (${Math.round(myBase.progress*100)}%)!`
+  }else if(incomingWarn){
+    goalEl.classList.add('danger')
+    goalEl.textContent='Incoming artillery barrage — move tanks clear of the orange zone!'
+  }else if(capEnemy){
+    goalEl.textContent=`Capturing ${capEnemy.name} factory (${Math.round(capEnemy.progress*100)}%)`
+  }else{
+    const foes=currState.sides.filter((s,i)=>i!==team&&!s.out).length
+    goalEl.textContent=`${foes} enemy ${foes===1?'village':'villages'} standing · Capture factories or destroy all tanks`
+  }
+
+  // Selection panel
+  const selUnits=mobiles.filter(u=>selected.has(u.id))
+  if(selUnits.length===0){
+    $('selectionTitle').textContent='No vehicles selected'
+    $('unitInfo').textContent=mobiles.length?`${mobiles.length} ready`:'None active'
+  }else if(selUnits.length===1){
+    const u=selUnits[0]
+    $('selectionTitle').textContent=TYPES[u.kind].name
+    $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp}${u.reload>0?` · Reload ${u.reload.toFixed(1)}s`:' · Ready'}`
+  }else{
+    $('selectionTitle').textContent=`${selUnits.length} vehicles selected`
+    const counts={}
+    for(const u of selUnits)counts[u.kind]=(counts[u.kind]||0)+1
+    $('unitInfo').textContent=Object.entries(counts).map(([k,n])=>`${n} ${SHORT_NAME[k].toLowerCase()}${n>1?'s':''}`).join(' · ')
+  }
+  $('all').disabled=mySide.out||mobiles.length===0
+  $('stop').disabled=mySide.out||selUnits.length===0
+  $('drive').disabled=mySide.out||mobiles.length===0
+
+  // Production panel
+  $('count').textContent=`${mobiles.length+queuedMobile}/${LIMIT} · ${guns.length+queuedGuns}/${GUN_LIMIT} guns`
+  for(const btn of $('builds').querySelectorAll('[data-build]')){
+    const kind=btn.dataset.build
+    const t=TYPES[kind]
+    const fixed=kind==='gun'
+    const atCap=fixed?(guns.length+queuedGuns>=GUN_LIMIT):(mobiles.length+queuedMobile>=LIMIT)
+    btn.disabled=mySide.out||currState.queue.length>=4||currState.supply<t.cost||atCap
+    btn.classList.toggle('gold',placeMode==='gun'&&fixed)
+  }
+
+  // Queue buttons
+  const qEl=$('queue')
+  const qKey=currState.queue.map(q=>q.kind+':'+Math.ceil(q.left)).join('|')
+  if(qEl.dataset.key!==qKey){
+    qEl.dataset.key=qKey
+    qEl.innerHTML=currState.queue.map((q,i)=>
+      `<button type="button" data-cancel="${i}" title="Click to cancel (${TYPES[q.kind].name})">${vehicle(q.kind)}<span>${Math.ceil(q.left)}s</span></button>`
+    ).join('')
+  }
+
+  // Erdőkertes barrage button
+  const strike=$('strike')
+  if(team===1&&!mySide.out){
+    strike.hidden=false
+    const cd=Math.ceil(currState.barrage)
+    strike.disabled=cd>0
+    strike.classList.toggle('gold',placeMode==='barrage')
+    strike.innerHTML=cd>0
+      ?`${icon('clock')}Barrage ${cd}s`
+      :`${icon('aim')}${placeMode==='barrage'?'Click target on map':'Artillery barrage'} <kbd>B</kbd>`
+  }else{
+    strike.hidden=true
+  }
+
+  // Bottom contextual hint
+  $('hint').textContent=placeMode==='gun'
+    ?'Click inside a green build zone to place Gun bunker · Right-click or Esc to cancel'
+    :placeMode==='barrage'
+      ?'Click anywhere on the map to call artillery barrage · Right-click or Esc to cancel'
+      :selUnits.length>0
+        ?'Right-click to move or attack · H to hold · Tab to drive · Double-click a tank to take the wheel'
+        :'Click or drag to select tanks · A for all · Scroll to zoom · Middle-drag or Space-drag to pan'
+
+  // Driver HUD
+  if(currState.driving!=null){
+    const u=currState.units.find(v=>v.id===currState.driving)
+    if(u){
+      const kmh=Math.round(Math.abs(u.speed)*3.6)
+      $('driver').innerHTML=`${shield(team)}<div><h2>${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h · ${u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready'}</small></div>`
+      const retSmall=$('reticle').querySelector('small')
+      retSmall.textContent=u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY')
+      $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
+    }
+  }
+}
+
+// Interpolate snapshots between 10Hz ticks
+function buildInterpolatedState(now){
+  if(!currState)return null
+  if(!prevState||prevState===currState)return currState
+  const alpha=clamp((now-stateAt)/100,0,1)
+  const prevById=new Map(prevState.units.map(u=>[u.id,u]))
+  const units=currState.units.map(u=>{
+    const p=prevById.get(u.id)
+    if(!p)return u
+    return {
+      ...u,
+      x:p.x+(u.x-p.x)*alpha,
+      z:p.z+(u.z-p.z)*alpha,
+      yaw:lerpAngle(p.yaw,u.yaw,alpha),
+      turret:lerpAngle(p.turret,u.turret,alpha)
+    }
+  })
+  return {
+    ...currState,
+    time:prevState.time+(currState.time-prevState.time)*alpha,
+    units
+  }
+}
+
+function renderDriveLabels(labels,state){
+  const container=$('labels')
+  let idx=0
+  for(const item of labels){
+    let span=labelPool[idx]
+    if(!span){
+      span=document.createElement('span')
+      labelPool.push(span)
+      container.appendChild(span)
+    }
+    let text='',color='#e5c27b'
+    if(typeof item.id==='string'&&item.id.startsWith('p')){
+      const p=state.points[Number(item.id.slice(1))]
+      if(!p)continue
+      text=`${p.name} · ${Math.round(item.distance)}m`
+      color=p.owner>=0?TEAM_COLOR[p.owner]:'#e5c27b'
+    }else{
+      const u=state.units.find(v=>v.id===item.id)
+      if(!u)continue
+      const hpPct=Math.round((u.hp/u.maxHp)*100)
+      text=`${SHORT_NAME[u.kind]} · ${Math.round(item.distance)}m${hpPct<100?` (${hpPct}%)`:''}`
+      color=TEAM_COLOR[u.team]
+    }
+    span.hidden=false
+    span.textContent=text
+    span.style.setProperty('--c',color)
+    span.style.left=`${Math.round(item.x)}px`
+    span.style.top=`${Math.round(item.y)}px`
+    idx++
+  }
+  for(let i=idx;i<labelPool.length;i++)labelPool[i].hidden=true
+}
+
+function sendDriveInput(force=false){
+  if(!currState||currState.driving==null)return
+  const now=performance.now()
+  if(!force&&now-lastInputAt<48)return
+  lastInputAt=now
+  const throttle=(keys.has('KeyW')||keys.has('ArrowUp')?1:0)-(keys.has('KeyS')||keys.has('ArrowDown')?1:0)
+  const turn=(keys.has('KeyA')||keys.has('ArrowLeft')?1:0)-(keys.has('KeyD')||keys.has('ArrowRight')?1:0)
+  const fire=fireQueued||mouseDownWorld||keys.has('Space')
+  fireQueued=false
+  send({type:'input',aim:aimYaw,turn,throttle,fire})
+}
+
+function triggerDriveUnit(id){
+  if(!currState||!seat)return
+  const targetId=id??currState.units.find(u=>u.team===seat.team&&u.kind!=='gun'&&(selected.size===0||selected.has(u.id)))?.id
+  if(targetId==null)return
+  placeMode=null
+  ensureDrive().catch(()=>{})
+  send({type:'drive',id:targetId})
+}
+
+function exitDrive(){
+  if(currState?.driving!=null){
+    send({type:'drive',id:null})
+  }
+}
+
+// Main animation loop
+function frame(now){
+  requestAnimationFrame(frame)
+  interpState=buildInterpolatedState(now)
+
+  if(screen==='battle'&&interpState&&interpState.driving!=null){
+    sendDriveInput(false)
+    if(drive){
+      const labels=drive.render(interpState,interpState.driving,aimYaw,pitch,zoomScope)
+      renderDriveLabels(labels,interpState)
+    }
+    map.renderRadar(radarCanvas,interpState,seat.team,interpState.driving,aimYaw)
+  }else{
+    map.render({
+      state:screen==='battle'?interpState:null,
+      myTeam:seat?.team??0,
+      selectedTeam,
+      selected,
+      mode:placeMode,
+      now
+    })
+  }
+}
+
+// Copy invitation link with modern Clipboard API + non-HTTPS LAN fallback
+function legacyCopy(text){
+  const prev=document.activeElement
+  const area=Object.assign(document.createElement('textarea'),{value:text})
+  area.setAttribute('readonly','')
+  area.style.cssText='position:fixed;inset-block-start:0;opacity:0'
+  document.body.append(area)
+  area.select()
+  try{return document.execCommand('copy')}
+  finally{
+    area.remove()
+    prev?.focus?.({preventScroll:true})
+  }
+}
+
+async function copyInvite(){
+  const text=$('invite').value
+  if(!text)return
+  let ok=false
+  try{
+    if(navigator.clipboard?.writeText){
+      await navigator.clipboard.writeText(text)
+      ok=true
+    }else{
+      ok=legacyCopy(text)
+    }
+  }catch{
+    ok=legacyCopy(text)
+  }
+  const btn=$('copy')
+  if(ok){
+    btn.innerHTML=icon('check')
+    toast('Invitation link copied')
+    clearTimeout(copyTimer)
+    copyTimer=setTimeout(()=>{btn.innerHTML=icon('copy')},2000)
+  }else{
+    toast('Could not copy link — select and copy manually')
+  }
+}
+
+// Wire up UI events
+$('villages').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-team]')
+  if(!btn||btn.disabled)return
+  selectedTeam=Number(btn.dataset.team)
+  renderVillages()
+})
+
+$('solo').addEventListener('click',()=>{
+  sfx.unlock()
+  send({type:'create',team:selectedTeam,solo:true})
+})
+
+$('create').addEventListener('click',()=>{
+  sfx.unlock()
+  send({type:'create',team:selectedTeam,solo:false})
+})
+
+$('join').addEventListener('click',()=>{
+  sfx.unlock()
+  screen='enter'
+  updateHomeView()
+  $('code').value=''
+  $('code').focus()
+})
+
+$('enter').addEventListener('submit',e=>{
+  e.preventDefault()
+  const code=$('code').value.trim().toUpperCase()
+  if(code.length<4)return toast('Enter a 6-character room code')
+  send({type:'inspect',code})
+})
+
+for(const backBtn of document.querySelectorAll('.back')){
+  backBtn.addEventListener('click',()=>{
+    inspectInfo=null
+    if(location.search)history.replaceState(null,'',location.pathname)
+    screen='home'
+    updateHomeView()
+  })
+}
+
+$('claim').addEventListener('click',()=>{
+  sfx.unlock()
+  if(!inspectInfo)return
+  send({type:'join',code:inspectInfo.code,team:selectedTeam})
+})
+
+$('copy').addEventListener('click',copyInvite)
+$('start').addEventListener('click',()=>{sfx.unlock();send({type:'start'})})
+$('leave').addEventListener('click',()=>resetToHome(true))
+
+$('guide').addEventListener('click',()=>{
+  $('quit').hidden=!seat
+  $('manual').showModal()
+})
+$('manual').querySelector('.dismiss').addEventListener('click',()=>$('manual').close())
+if(!('closedBy' in HTMLDialogElement.prototype)){
+  $('manual').addEventListener('click',e=>{
+    if(e.target!==$('manual'))return
+    const r=$('manual').getBoundingClientRect()
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('manual').close()
+  })
+}
+$('quit').addEventListener('click',()=>resetToHome(true))
+
+$('sound').addEventListener('click',()=>sfx.toggle())
+$('full').addEventListener('click',()=>{
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
+  else document.documentElement.requestFullscreen?.().catch(()=>{})
+})
+
+$('zoomIn').addEventListener('click',()=>map.zoomBy(1.35))
+$('zoomOut').addEventListener('click',()=>map.zoomBy(1/1.35))
+$('recenter').addEventListener('click',()=>map.fit(0))
+
+$('all').addEventListener('click',()=>{
+  if(!currState||!seat)return
+  selected=new Set(currState.units.filter(u=>u.team===seat.team&&u.kind!=='gun').map(u=>u.id))
+  updateHUD()
+})
+
+$('stop').addEventListener('click',()=>{
+  if(!selected.size)return
+  send({type:'stop',ids:[...selected]})
+})
+
+$('drive').addEventListener('click',()=>triggerDriveUnit(null))
+$('return').addEventListener('click',exitDrive)
+
+$('builds').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-build]')
+  if(!btn||btn.disabled)return
+  sfx.unlock()
+  const kind=btn.dataset.build
+  if(kind==='gun'){
+    placeMode=placeMode==='gun'?null:'gun'
+    updateHUD()
+  }else{
+    placeMode=null
+    send({type:'build',kind})
+  }
+})
+
+$('queue').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-cancel]')
+  if(!btn)return
+  send({type:'cancel',index:Number(btn.dataset.cancel)})
+})
+
+$('strike').addEventListener('click',()=>{
+  if($('strike').disabled)return
+  placeMode=placeMode==='barrage'?null:'barrage'
+  updateHUD()
+})
+
+$('again').addEventListener('click',()=>{
+  if(!seat||seat.team!==seat.host)return
+  send({type:'start'})
+})
+$('exit').addEventListener('click',()=>resetToHome(true))
+
+// Radar click returns to map centered on clicked location
+radarCanvas.addEventListener('click',e=>{
+  if(!currState||currState.driving==null)return
+  const r=radarCanvas.getBoundingClientRect()
+  const wx=clamp((e.clientX-r.left)/r.width*SIZE,0,SIZE)
+  const wz=clamp((e.clientY-r.top)/r.height*SIZE,0,SIZE)
+  map.centerOn(wx,wz)
+  exitDrive()
+})
+
+// Map pointer interactions (select, box-select, right-click order, pan, zoom, double-click drive)
+let dragKind=null // null | 'pan' | 'box'
+let dragStart=null
+let spaceHeld=false
+
+const mapCanvas=$('map')
+mapCanvas.addEventListener('contextmenu',e=>e.preventDefault())
+
+mapCanvas.addEventListener('wheel',e=>{
+  e.preventDefault()
+  const r=mapCanvas.getBoundingClientRect()
+  const factor=e.deltaY<0?1.16:1/1.16
+  map.zoomBy(factor,e.clientX-r.left,e.clientY-r.top)
+},{passive:false})
+
+mapCanvas.addEventListener('pointerdown',e=>{
+  sfx.unlock()
+  const r=mapCanvas.getBoundingClientRect()
+  const sx=e.clientX-r.left,sy=e.clientY-r.top
+  const world=map.screenToWorld(sx,sy)
+
+  // Pan with middle mouse or Space + left mouse
+  if(e.button===1||(e.button===0&&spaceHeld)){
+    dragKind='pan'
+    dragStart={x:sx,y:sy}
+    mapCanvas.setPointerCapture(e.pointerId)
+    return
+  }
+
+  if(screen!=='battle'||!currState||!seat)return
+
+  // Right-click: cancel mode OR issue move/attack order
+  if(e.button===2){
+    if(placeMode){
+      placeMode=null
+      updateHUD()
+      return
+    }
+    const ids=[...selected]
+    if(!ids.length)return
+    const enemy=map.pickUnit(interpState||currState,sx,sy,u=>u.team!==seat.team)
+    const tx=clamp(enemy?enemy.x:world.x,4,SIZE-4)
+    const tz=clamp(enemy?enemy.z:world.z,4,SIZE-4)
+    send({type:'order',ids,x:tx,z:tz,...(enemy?{enemy:enemy.id}:{})})
+    map.addPing(tx,tz,enemy?'#ff6b52':'#f0d07e',enemy?'attack':'move')
+    return
+  }
+
+  // Left-click
+  if(e.button===0){
+    if(placeMode==='gun'){
+      if(map.canPlaceGun(currState,seat.team,world)){
+        send({type:'build',kind:'gun',x:Math.round(world.x),z:Math.round(world.z)})
+        map.addPing(world.x,world.z,'#86e09e','build')
+        placeMode=null
+        updateHUD()
+      }else{
+        toast('Place Gun bunker on dry ground within a highlighted zone.')
+      }
+      return
+    }
+    if(placeMode==='barrage'){
+      const tx=clamp(world.x,0,SIZE),tz=clamp(world.z,0,SIZE)
+      send({type:'barrage',x:Math.round(tx),z:Math.round(tz)})
+      map.addPing(tx,tz,'#ff7940','barrage')
+      placeMode=null
+      updateHUD()
+      return
+    }
+
+    dragKind='box'
+    dragStart={x:sx,y:sy,shift:e.shiftKey}
+    mapCanvas.setPointerCapture(e.pointerId)
+  }
+})
+
+mapCanvas.addEventListener('pointermove',e=>{
+  const r=mapCanvas.getBoundingClientRect()
+  const sx=e.clientX-r.left,sy=e.clientY-r.top
+  map.cursorWorld=map.screenToWorld(sx,sy)
+
+  if(dragKind==='pan'&&dragStart){
+    map.panBy(sx-dragStart.x,sy-dragStart.y)
+    dragStart={x:sx,y:sy}
+    return
+  }
+  if(dragKind==='box'&&dragStart){
+    if(Math.hypot(sx-dragStart.x,sy-dragStart.y)>6){
+      map.marquee={x0:dragStart.x,y0:dragStart.y,x1:sx,y1:sy}
+    }
+    return
+  }
+  if(screen==='battle'&&interpState){
+    const u=map.pickUnit(interpState,sx,sy)
+    map.hoverUnit=u?.id??null
+  }
+})
+
+mapCanvas.addEventListener('pointerup',e=>{
+  const r=mapCanvas.getBoundingClientRect()
+  const sx=e.clientX-r.left,sy=e.clientY-r.top
+  if(dragKind==='box'&&dragStart&&screen==='battle'&&seat){
+    const state=interpState||currState
+    if(map.marquee){
+      const ids=map.unitsInBox(state,seat.team,map.marquee.x0,map.marquee.y0,map.marquee.x1,map.marquee.y1)
+      if(dragStart.shift){
+        for(const id of ids)selected.add(id)
+      }else{
+        selected=new Set(ids)
+      }
+      map.marquee=null
+    }else{
+      const hit=map.pickUnit(state,sx,sy,u=>u.team===seat.team&&u.kind!=='gun')
+      if(hit){
+        if(dragStart.shift){
+          if(selected.has(hit.id))selected.delete(hit.id)
+          else selected.add(hit.id)
+        }else{
+          selected=new Set([hit.id])
+        }
+      }else if(!dragStart.shift){
+        selected.clear()
+      }
+    }
+    updateHUD()
+  }
+  dragKind=null
+  dragStart=null
+  map.marquee=null
+})
+
+mapCanvas.addEventListener('dblclick',e=>{
+  if(screen!=='battle'||!currState||!seat||placeMode)return
+  const r=mapCanvas.getBoundingClientRect()
+  const hit=map.pickUnit(interpState||currState,e.clientX-r.left,e.clientY-r.top,u=>u.team===seat.team&&u.kind!=='gun')
+  if(hit){
+    selected=new Set([hit.id])
+    triggerDriveUnit(hit.id)
+  }
+})
+
+// 3D world canvas mouse aiming & firing
+let lastPointer=null
+worldCanvas.addEventListener('contextmenu',e=>e.preventDefault())
+worldCanvas.addEventListener('pointerdown',e=>{
+  sfx.unlock()
+  if(currState?.driving==null)return
+  if(e.button===0){
+    mouseDownWorld=true
+    fireQueued=true
+    sendDriveInput(true)
+    if(document.pointerLockElement!==worldCanvas&&worldCanvas.requestPointerLock){
+      try{worldCanvas.requestPointerLock()}catch{}
+    }
+  }else if(e.button===2){
+    zoomScope=!zoomScope
+    updateHUD()
+  }
+})
+window.addEventListener('pointerup',e=>{
+  if(e.button===0)mouseDownWorld=false
+})
+window.addEventListener('mousemove',e=>{
+  if(!currState||currState.driving==null)return
+  const sens=zoomScope?0.0012:0.0028
+  if(document.pointerLockElement===worldCanvas){
+    aimYaw=delta(aimYaw-e.movementX*sens)
+    pitch=clamp(pitch-e.movementY*sens,-0.48,0.28)
+  }else if(e.target===worldCanvas){
+    if(lastPointer){
+      const dx=e.clientX-lastPointer.x,dy=e.clientY-lastPointer.y
+      if(Math.abs(dx)<120&&Math.abs(dy)<120){
+        aimYaw=delta(aimYaw-dx*sens)
+        pitch=clamp(pitch-dy*sens,-0.48,0.28)
+      }
+    }
+    lastPointer={x:e.clientX,y:e.clientY}
+  }
+})
+worldCanvas.addEventListener('pointerleave',()=>{lastPointer=null})
+
+// Keyboard shortcuts
+function isTyping(){
+  const a=document.activeElement
+  return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.isContentEditable)
+}
+
+window.addEventListener('keydown',e=>{
+  if(isTyping())return
+  if($('manual').open||$('result').open)return
+
+  if(screen==='battle'&&currState&&seat){
+    if(e.code==='Tab'){
+      e.preventDefault()
+      if(currState.driving!=null)exitDrive()
+      else triggerDriveUnit(null)
+      return
+    }
+    if(currState.driving!=null){
+      if(e.code==='Space'){
+        e.preventDefault()
+        fireQueued=true
+        keys.add(e.code)
+        sendDriveInput(true)
+        return
+      }
+      if(e.code==='ShiftLeft'||e.code==='ShiftRight'){
+        zoomScope=true
+        updateHUD()
+        return
+      }
+      if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)){
+        e.preventDefault()
+        keys.add(e.code)
+        sendDriveInput(true)
+      }
+      return
+    }
+
+    // Command map shortcuts
+    if(e.code==='Space'){
+      e.preventDefault()
+      spaceHeld=true
+      mapCanvas.style.cursor='grab'
+      return
+    }
+    if(e.code==='Escape'&&placeMode){
+      placeMode=null
+      updateHUD()
+      return
+    }
+    if(e.code==='KeyA'){
+      selected=new Set(currState.units.filter(u=>u.team===seat.team&&u.kind!=='gun').map(u=>u.id))
+      updateHUD()
+      return
+    }
+    if(e.code==='KeyH'&&selected.size){
+      send({type:'stop',ids:[...selected]})
+      return
+    }
+    if(e.code==='KeyB'&&seat.team===1&&!currState.sides[1].out&&currState.barrage<=0){
+      placeMode=placeMode==='barrage'?null:'barrage'
+      updateHUD()
+    }
+  }
+})
+
+window.addEventListener('keyup',e=>{
+  keys.delete(e.code)
+  if(e.code==='Space'){
+    spaceHeld=false
+    mapCanvas.style.cursor=''
+  }
+  if(e.code==='ShiftLeft'||e.code==='ShiftRight'){
+    if(zoomScope){zoomScope=false;updateHUD()}
+  }
+})
+
+window.addEventListener('blur',()=>{
+  keys.clear()
+  mouseDownWorld=false
+  spaceHeld=false
+  if(zoomScope){zoomScope=false;updateHUD()}
+})
+
+window.addEventListener('resize',()=>{
+  map.resize()
+  if(screen!=='battle'){
+    const panelW=$('home').getBoundingClientRect().width
+    map.fit(window.innerWidth>545?panelW:0)
+  }
+  if(drive)drive.resize()
+})
+
+// Boot sequence
+initProductionButtons()
+updateHomeView()
+requestAnimationFrame(frame)
+
+const saved=loadSeat()
+const roomParam=new URLSearchParams(location.search).get('room')
+if(saved?.code&&saved?.token){
+  resuming=true
+  send({type:'resume',code:saved.code,token:saved.token})
+}else if(roomParam){
+  send({type:'inspect',code:roomParam.trim().toUpperCase()})
+}else{
+  connectWS()
+}

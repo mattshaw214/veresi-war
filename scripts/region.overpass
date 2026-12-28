@@ -1,0 +1,15 @@
+[out:json][timeout:60][bbox:47.624,19.259,47.682,19.343];
+(
+ way[highway~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|track|service|road)$"];
+ way[railway=rail];
+ way[waterway~"^(river|stream|canal)$"];
+ way[natural~"^(water|wood|scrub|grassland|wetland)$"];
+ way[landuse~"^(forest|residential|industrial|orchard|vineyard|meadow|farmland|grass|cemetery|retail|commercial)$"];
+ way[leisure=park];
+ relation[natural~"^(water|wood)$"];
+ relation[landuse~"^(forest|farmland|residential)$"];
+ node[place~"^(village|town|neighbourhood)$"];
+ node[natural=peak];
+);
+out geom;
+way[building];out center;

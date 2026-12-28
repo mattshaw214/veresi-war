@@ -1,0 +1,22 @@
+{
+  "name": "veresi-war",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check:browser": "node test/browser.mjs",
+    "geo": "node scripts/geography.mjs"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "5.3.1",
+    "@fontsource/barlow-condensed": "5.3.1",
+    "three": "0.180.0",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "playwright": "1.60.0",
+    "pngjs": "5.0.0"
+  }
+}

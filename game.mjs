@@ -1,0 +1,433 @@
+import {BASES,POINTS,SIZE,clamp,distance,height,lineOfSight,walkable} from './public/world.js'
+import {TYPES,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN} from './public/rules.js'
+import {pathTo,dry} from './navigation.mjs'
+
+const validPoint=m=>Number.isFinite(m.x)&&Number.isFinite(m.z)&&m.x>=0&&m.z>=0&&m.x<=SIZE&&m.z<=SIZE
+const delta=a=>Math.atan2(Math.sin(a),Math.cos(a))
+const bearing=(a,b)=>Math.atan2(b.x-a.x,b.z-a.z)
+export function spotting(u){
+  const high=Math.max(0,height(u.x,u.z)-200)
+  return TYPES[u.kind].sight + high*1.25 + (u.team===2?150+high*2:0)
+}
+const inRange=(a,b,r)=>(a.x-b.x)**2+(a.z-b.z)**2<=r*r
+const mobile=u=>u.kind!=='gun'
+const round=n=>Math.round(n*100)/100
+const cooldownFor=u=>TYPES[u.kind].reload
+
+export class Game{
+  constructor(bots=[],seed=0){
+    this.time=0
+    this.winner=null
+    this.uid=0
+    this.seed=seed>>>0
+    this.points=POINTS.map((p,i)=>({...p,owner:i<3?i:-1,by:-1,progress:0}))
+    this.units=[]
+    this.effects=[]
+    this.sides=BASES.map((p,i)=>({
+      team:i,bot:bots.includes(i),cash:170,income:i===0?2.3:1.75,queue:[],out:false,
+      driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:''
+    }))
+    for(const [team,p] of BASES.entries()){
+      const a=bearing(p,{x:3000,z:3000})
+      for(const [n,kind] of ['tank','tank','scout','tank'].entries()){
+        const off=(n-1.5)*.8
+        this.spawn(team,kind,p.x+Math.sin(a+off)*127,p.z+Math.cos(a+off)*127)
+      }
+    }
+  }
+  spawn(team,kind,x,z){
+    const p=dry(x,z)
+    const yaw=bearing(p,{x:3000,z:3000})
+    const t=TYPES[kind]
+    const u={...p,id:++this.uid,team,kind,hp:t.hp,maxHp:t.hp,yaw,turret:yaw,path:[],focus:null,reload:0,speed:0,goal:null,target:null}
+    this.units.push(u)
+    return u
+  }
+  addEffect(type,team,x,z,tx=x,tz=z){
+    this.effects.push({id:++this.uid,type,x,z,tx,tz,at:this.time,team})
+  }
+  sees(team,u){
+    if(u.team===team||this.sides[team].out||this.winner!==null)return true
+    if(this.points.some(p=>p.owner===team&&inRange(p,u,p.base?860:470)&&lineOfSight(p,u,20)))return true
+    return this.units.some(v=>v.team===team&&v.hp>0&&inRange(v,u,spotting(v))&&lineOfSight(v,u,team===2?12:4))
+  }
+  command(team,m){
+    const side=this.sides[team]
+    if(!side||side.out||this.winner!==null||!m||typeof m!=='object')return false
+    const ours=this.units.filter(u=>u.team===team&&u.hp>0)
+    if(m.type==='build'){
+      if(typeof m.kind!=='string'||!Object.hasOwn(TYPES,m.kind)||side.queue.length>=4)return false
+      const t=TYPES[m.kind],fixed=m.kind==='gun'
+      if(side.cash<t.cost)return false
+      if(ours.concat(side.queue).filter(u=>mobile(u)!==fixed).length>=(fixed?GUN_LIMIT:LIMIT))return false
+      if(fixed){
+        if(!validPoint(m)||!walkable(m.x,m.z)||!this.points.some(p=>p.owner===team&&inRange(p,m,BUILD_RADIUS)))return false
+        if(ours.concat(side.queue).some(g=>g.kind==='gun'&&inRange(m,g,42)))return false
+      }
+      side.cash-=t.cost
+      side.queue.push({kind:m.kind,left:t.seconds,...(fixed?{x:m.x,z:m.z}:{})})
+      return true
+    }
+    if(m.type==='cancel'){
+      if(!Number.isInteger(m.index)||!side.queue[m.index])return false
+      const [job]=side.queue.splice(m.index,1)
+      side.cash+=TYPES[job.kind].cost
+      return true
+    }
+    if(m.type==='order'||m.type==='stop'){
+      if(!Array.isArray(m.ids)||m.ids.length>LIMIT+GUN_LIMIT)return false
+      const group=ours.filter(u=>mobile(u)&&u.id!==side.driving&&m.ids.includes(u.id))
+      if(!group.length)return false
+      if(m.type==='stop'){
+        for(const u of group){u.path=[];u.focus=null;u.goal=null}
+        return true
+      }
+      if(!validPoint(m))return false
+      const target=this.units.find(u=>u.id===m.enemy&&u.team!==team&&this.sees(team,u))
+      let moved=false
+      for(const [i,u] of group.entries()){
+        const r=group.length===1?0:Math.min(96,27*Math.sqrt(group.length))
+        const a=i*Math.PI*2/group.length
+        const goal={x:m.x+r*Math.sin(a),z:m.z+r*Math.cos(a)}
+        const path=pathTo(u,goal)
+        if(!path.length)continue
+        u.focus=target?.id??null;u.goal=path.at(-1);u.path=path;moved=true
+      }
+      return moved
+    }
+    if(m.type==='drive'){
+      if(m.id!==null&&!ours.some(u=>u.id===m.id&&mobile(u)))return false
+      side.driving=m.id;side.input=null
+      return true
+    }
+    if(m.type==='input'){
+      if(side.driving==null||![m.aim,m.turn,m.throttle].every(Number.isFinite))return false
+      side.input={at:this.time,aim:delta(m.aim),turn:clamp(m.turn,-1,1),throttle:clamp(m.throttle,-1,1),fire:m.fire===true}
+      return true
+    }
+    if(m.type==='barrage'){
+      if(team!==1||side.barrage>0||!validPoint(m))return false
+      side.barrage=COOLDOWN
+      this.addEffect('warning',team,m.x,m.z)
+      return true
+    }
+    return false
+  }
+  produce(side,dt){
+    const team=side.team
+    side.income=(team===0?2.3:1.75)+.65*this.points.filter(p=>p.owner===team&&!p.base).length
+    side.cash=Math.min(999,side.cash+dt*side.income)
+    side.barrage=Math.max(0,side.barrage-dt)
+    const job=side.queue[0]
+    if(!job)return
+    job.left-=dt
+    if(job.left>0)return
+    side.queue.shift()
+    if(job.kind==='gun'){
+      this.spawn(team,job.kind,job.x,job.z)
+    }else{
+      const p=BASES[team],a=this.uid*2.4
+      this.spawn(team,job.kind,p.x+Math.sin(a)*83,p.z+Math.cos(a)*83)
+    }
+  }
+  fire(u,enemy){
+    const spec=TYPES[u.kind],dist=spec.range
+    const x=enemy?.x??clamp(u.x+Math.sin(u.turret)*dist,0,SIZE)
+    const z=enemy?.z??clamp(u.z+Math.cos(u.turret)*dist,0,SIZE)
+    this.addEffect('shot',u.team,u.x,u.z,x,z)
+    u.reload=spec.reload
+    if(!enemy){this.addEffect('hit',u.team,x,z);return}
+    const flank=Math.cos(enemy.yaw-bearing(enemy,u))
+    const damage=Math.round(spec.damage*(enemy.kind==='gun'?1:flank<-.45?1.32:flank<.45?1.13:1))
+    enemy.hp-=damage
+    this.addEffect('hit',u.team,x,z)
+  }
+  steer(u,dt){
+    const side=this.sides[u.team],t=TYPES[u.kind]
+    u.reload=Math.max(0,u.reload-dt)
+    if(side.driving===u.id){
+      const input=side.input
+      u.target=null
+      if(!input||this.time-input.at>.45){u.speed=0;return}
+      u.yaw=delta(u.yaw+input.turn*dt*1.53)
+      u.turret=delta(u.turret+clamp(delta(input.aim-u.turret),-dt*3.1,dt*3.1))
+      const speed=t.speed*input.throttle*(input.throttle<0?.65:1)
+      u.speed+=clamp(speed-u.speed,-28*dt,22*dt)
+      const x=u.x+Math.sin(u.yaw)*u.speed*dt,z=u.z+Math.cos(u.yaw)*u.speed*dt
+      if(walkable(x,z)){u.x=x;u.z=z}
+      else if(walkable(x,u.z))u.x=x
+      else if(walkable(u.x,z))u.z=z
+      else u.speed=0
+      if(Math.abs(speed)>0){u.path=[];u.focus=null;u.goal=null}
+      if(input.fire&&!u.reload){
+        let best=null,score=Infinity
+        for(const v of this.units){
+          if(v.team===u.team||v.hp<=0)continue
+          const d=distance(u,v)
+          if(d>t.range)continue
+          const error=Math.abs(delta(bearing(u,v)-u.turret))
+          if(error>Math.atan2(5,d)+.022||!lineOfSight(u,v))continue
+          if(error+d*.00002<score){score=error+d*.00002;best=v}
+        }
+        this.fire(u,best)
+      }
+      return
+    }
+    let enemy=null,near=Infinity
+    for(const v of this.units){
+      if(v.team===u.team||v.hp<=0||!inRange(u,v,t.range))continue
+      const d=distance(u,v)
+      if((d<near||v.id===u.focus)&&lineOfSight(u,v)){
+        near=d;enemy=v
+        if(v.id===u.focus)break
+      }
+    }
+    u.target=enemy?.id??null
+    if(mobile(u)&&u.path.length&&(!enemy||u.focus!==enemy.id)){
+      const p=u.path[0],d=distance(u,p)
+      const a=bearing(u,p)
+      u.yaw=delta(u.yaw+clamp(delta(a-u.yaw),-dt*2,dt*2))
+      u.speed=Math.abs(delta(a-u.yaw))<.32?t.speed:0
+      const travel=Math.min(d,u.speed*dt)
+      if(travel>=d){
+        u.x=p.x;u.z=p.z;u.path.shift()
+        if(!u.path.length)u.goal=null
+      }else{
+        u.x+=Math.sin(a)*travel;u.z+=Math.cos(a)*travel
+      }
+    }else u.speed=0
+    const aim=enemy?bearing(u,enemy):u.yaw
+    u.turret=delta(u.turret+clamp(delta(aim-u.turret),-dt*2.4,dt*2.4))
+    if(enemy&&u.reload===0&&Math.abs(delta(aim-u.turret))<.05)this.fire(u,enemy)
+  }
+  eliminate(team,reason){
+    const s=this.sides[team]
+    s.out=true;s.driving=null;s.reason=reason;s.queue=[]
+    this.units=this.units.filter(u=>u.team!==team)
+    for(const p of this.points)if(p.owner===team){p.owner=-1;p.by=-1;p.progress=0}
+  }
+  capture(dt){
+    for(const [i,p] of this.points.entries()){
+      const here=new Set(this.units.filter(u=>mobile(u)&&inRange(p,u,CAP_RADIUS)).map(u=>u.team))
+      const [team]=here
+      if(here.size===1&&team!==p.owner){
+        if(p.by!==team){p.by=team;p.progress=0}
+        p.progress+=dt/(p.base?18:7)
+        if(p.progress>=1){
+          if(p.base&&p.owner===i)this.eliminate(i,'Factory captured')
+          p.owner=team;p.by=-1;p.progress=0
+        }
+      }else if(p.progress>0){
+        p.progress=Math.max(0,p.progress-dt*.12)
+        if(!p.progress)p.by=-1
+      }
+    }
+  }
+  rand(){
+    if(!this.seed)return 0.5
+    this.seed=(Math.imul(1664525,this.seed)+1013904223)>>>0
+    return this.seed/4294967296
+  }
+  gunSite(team,anchor){
+    const existing=this.units.concat(this.sides[team].queue).filter(u=>u.kind==='gun'&&(u.team==null||u.team===team))
+    const toward=bearing(anchor,{x:3000,z:3000})
+    for(const rad of [135,195,95,250]){
+      for(const off of [0,.55,-.55,1.1,-1.1,1.7,-1.7,Math.PI]){
+        const x=Math.round(anchor.x+Math.sin(toward+off)*rad)
+        const z=Math.round(anchor.z+Math.cos(toward+off)*rad)
+        if(x<20||z<20||x>SIZE-20||z>SIZE-20||!walkable(x,z))continue
+        if(existing.some(g=>inRange({x,z},g,75)))continue
+        return {x,z}
+      }
+    }
+    return null
+  }
+  think(s){
+    const team=s.team,base=this.points[team]
+    const allOurs=this.units.filter(u=>u.team===team&&u.hp>0)
+    const ours=allOurs.filter(mobile)
+    const guns=allOurs.filter(u=>u.kind==='gun')
+    const queuedGuns=s.queue.filter(q=>q.kind==='gun').length
+    const scouts=ours.filter(u=>u.kind==='scout')
+    const heavies=ours.filter(u=>u.kind==='heavy')
+    const visibleEnemies=this.units.filter(v=>v.team!==team&&v.hp>0&&this.sees(team,v))
+
+    // 1. Faction-aware production
+    if(s.queue.length<2&&s.cash>=55){
+      const wantGuns=team===0?(ours.length>=8?2:1):1
+      const wantScouts=team===2?2:1
+      const heavyRatio=team===0?.28:team===2?.35:.32
+      let kind=null
+      if(ours.length>=5&&guns.length+queuedGuns<wantGuns&&s.cash>=TYPES.gun.cost){
+        const site=this.gunSite(team,base)
+        if(site)this.command(team,{type:'build',kind:'gun',x:site.x,z:site.z})
+      }else if(scouts.length+s.queue.filter(q=>q.kind==='scout').length<wantScouts&&ours.length<LIMIT){
+        kind='scout'
+      }else if((team!==0||ours.length>=6)&&heavies.length/Math.max(1,ours.length)<heavyRatio&&s.cash>=TYPES.heavy.cost){
+        kind='heavy'
+      }else if(s.cash>=TYPES.tank.cost){
+        kind='tank'
+      }
+      if(kind)this.command(team,{type:'build',kind})
+    }
+
+    // 2. Erdőkertes artillery barrage: target best cluster or base threat (strictly respecting fog)
+    if(team===1&&s.barrage<=0&&visibleEnemies.length){
+      let best=null,bestScore=0
+      for(const e of visibleEnemies){
+        let score=0
+        for(const o of visibleEnemies)if(inRange(e,o,AOE))score+=o.kind==='heavy'?1.5:o.kind==='gun'?1.3:1
+        if(inRange(base,e,900))score+=2
+        if(e.speed<2)score+=0.5
+        if(score>bestScore){bestScore=score;best=e}
+      }
+      if(best&&(bestScore>=2||this.time>180)){
+        this.command(team,{type:'barrage',x:best.x,z:best.z})
+      }
+    }
+
+    if(!ours.length)return
+
+    // 2b. Evade visible incoming artillery warnings
+    const evadingIds=new Set()
+    for(const w of this.effects){
+      if(w.type!=='warning'||w.team===team)continue
+      for(const u of ours){
+        if(!inRange(u,w,AOE+35))continue
+        evadingIds.add(u.id)
+        const away=bearing(w,u)
+        const escape=dry(w.x+Math.sin(away)*(AOE+95),w.z+Math.cos(away)*(AOE+95))
+        if(escape)this.command(team,{type:'order',ids:[u.id],x:escape.x,z:escape.z})
+      }
+    }
+
+    // 3. Proportional home defense (never abandon an entire offensive for a single scout)
+    const threats=visibleEnemies.filter(v=>inRange(base,v,950))
+    const defendedIds=new Set(evadingIds)
+    if(threats.length||base.progress>0){
+      const primary=threats.sort((a,b)=>distance(base,a)-distance(base,b))[0]
+      const needed=base.progress>0?ours.length:Math.min(ours.length,Math.max(2,threats.length+1))
+      const defenders=[...ours].sort((a,b)=>distance(base,a)-distance(base,b)).slice(0,needed)
+      for(const u of defenders)defendedIds.add(u.id)
+      const dest=primary||{x:base.x,z:base.z}
+      const toSend=defenders.filter(u=>!u.goal||distance(u.goal,dest)>130)
+      if(toSend.length){
+        this.command(team,{type:'order',ids:toSend.map(u=>u.id),x:dest.x,z:dest.z,...(primary?{enemy:primary.id}:{})})
+      }
+    }
+
+    const free=ours.filter(u=>!defendedIds.has(u.id))
+    if(!free.length)return
+
+    // 4. Independent early recon / high-ground scout (especially for Szada)
+    const leadScout=free.find(u=>u.kind==='scout')
+    const sectors=this.points.filter(p=>!p.base&&p.owner!==team)
+    if(leadScout&&sectors.length){
+      const scoreSector=p=>{
+        const d=distance(leadScout,p)
+        const ridgeBonus=team===2&&height(p.x,p.z)>220?-700:0
+        const westBonus=team===0&&p.x<2800?-650:0
+        const jitter=this.seed?(this.rand()-0.5)*260:0
+        return d+ridgeBonus+westBonus+jitter
+      }
+      const scoutGoal=[...sectors].sort((a,b)=>scoreSector(a)-scoreSector(b))[0]
+      if(scoutGoal&&(!leadScout.goal||distance(leadScout.goal,scoutGoal)>140)){
+        this.command(team,{type:'order',ids:[leadScout.id],x:scoutGoal.x,z:scoutGoal.z})
+      }
+    }
+
+    // 5. Select objective (early sectors -> enemy factories; keep one home guard if healthy)
+    const combat=free.filter(u=>u!==leadScout||!sectors.length)
+    if(!combat.length)return
+
+    let goal=s.objective
+    const goalIdx=goal?this.points.indexOf(goal):-1
+    if(!goal||goal.owner===team||(goal.base&&goalIdx>=0&&this.sides[goalIdx].out)){
+      const factories=this.points.slice(0,3).filter((p,i)=>i!==team&&!this.sides[i].out)
+      const ownedSectors=this.points.filter(p=>!p.base&&p.owner===team).length
+      const wantSectors=(this.time<140||ownedSectors<2)&&sectors.length
+      const pool=wantSectors?sectors:factories
+      if(pool.length){
+        const anchor=combat[0]
+        const rank=p=>{
+          let score=distance(anchor,p)
+          if(team===2&&!p.base&&height(p.x,p.z)>220)score-=550
+          if(team===0&&!p.base&&p.x<2800)score-=650
+          if(this.seed)score+=(this.rand()-0.5)*(p.base?1800:450)
+          return score
+        }
+        goal=[...pool].sort((a,b)=>rank(a)-rank(b))[0]
+        s.objective=goal
+      }
+    }
+    if(!goal)return
+
+    // 6. Rally & wave grouping: hold newly spawned units near rally point until a group forms
+    const towardGoal=bearing(base,goal)
+    const rally=dry(base.x+Math.sin(towardGoal)*240,base.z+Math.cos(towardGoal)*240)||base
+    const atBase=combat.filter(u=>inRange(base,u,460)&&!u.goal)
+    const waveSize=3
+    const activeAttackers=combat.filter(u=>!inRange(base,u,460)||(u.goal&&distance(u.goal,goal)<180))
+
+    // Leave 1 home guard at base once healthy
+    const guards=new Set(combat.length>=4?combat.filter(u=>inRange(base,u,520)).slice(0,1).map(u=>u.id):[])
+    const readyAtBase=atBase.filter(u=>!guards.has(u.id))
+
+    if(readyAtBase.length>=waveSize||(activeAttackers.length===0&&combat.length-guards.size>=3)){
+      const wave=readyAtBase.length?readyAtBase:combat.filter(u=>!guards.has(u.id))
+      if(wave.length)this.command(team,{type:'order',ids:wave.map(u=>u.id),x:goal.x,z:goal.z})
+    }else if(readyAtBase.length){
+      const needRally=readyAtBase.filter(u=>!inRange(rally,u,130))
+      if(needRally.length)this.command(team,{type:'order',ids:needRally.map(u=>u.id),x:rally.x,z:rally.z})
+    }
+
+    // Re-direct idle forward troops to the current objective
+    const idleForward=combat.filter(u=>!guards.has(u.id)&&!inRange(base,u,460)&&!inRange(goal,u,135)&&(!u.goal||distance(u.goal,goal)>160))
+    if(idleForward.length){
+      this.command(team,{type:'order',ids:idleForward.map(u=>u.id),x:goal.x,z:goal.z})
+    }
+  }
+  tick(dt){
+    if(this.winner!==null)return
+    this.time+=dt
+    for(const w of this.effects){
+      if(w.type==='warning'&&this.time-w.at>=3){
+        w.type='boom';w.at=this.time
+        for(const v of this.units)if(v.team!==w.team&&inRange(v,w,AOE)){
+          v.hp-=Math.round(92-35*distance(v,w)/AOE)
+          this.addEffect('boom',w.team,v.x,v.z)
+        }
+      }
+    }
+    this.effects=this.effects.filter(e=>e.type==='warning'||this.time-e.at<(e.type==='shot'?.45:1.4))
+    for(const u of this.units)if(u.hp>0)this.steer(u,dt)
+    this.units=this.units.filter(u=>{
+      if(u.hp>0)return true
+      if(this.sides[u.team].driving===u.id)this.sides[u.team].driving=null
+      this.addEffect('boom',u.team,u.x,u.z)
+      return false
+    })
+    for(const s of this.sides)if(!s.out&&!this.units.some(u=>u.team===s.team&&mobile(u)))this.eliminate(s.team,'All tanks lost')
+    this.capture(dt)
+    const alive=this.sides.filter(s=>!s.out)
+    if(alive.length<=1){this.winner=alive[0]?.team??-1;return}
+    for(const s of alive){
+      this.produce(s,dt)
+      if(s.bot&&s.nextThink<=this.time){s.nextThink=this.time+6;this.think(s)}
+    }
+  }
+  snapshot(team){
+    const s=this.sides[team]
+    const visible=this.units.filter(u=>this.sees(team,u))
+    const effects=this.effects.filter(e=>e.team===team||e.type==='warning'||s.out||
+      visible.some(v=>inRange(v,e,150)||inRange(v,{x:e.tx,z:e.tz},150)))
+    return {time:round(this.time),winner:this.winner,points:this.points,driving:s.driving,
+      supply:Math.floor(s.cash),income:round(s.income),queue:s.queue,barrage:s.barrage,
+      sides:this.sides.map(({bot,out,reason})=>({bot,out,reason})),effects,
+      units:visible.map(u=>({
+        id:u.id,x:round(u.x),z:round(u.z),team:u.team,kind:u.kind,yaw:u.yaw,turret:u.turret,
+        hp:u.hp,maxHp:u.maxHp,reload:round(u.reload),speed:round(u.speed),sight:Math.round(spotting(u)),
+        ...(u.team===team?{goal:u.goal,target:u.target}:{})
+      }))}
+  }
+}
