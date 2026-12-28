@@ -204,9 +204,9 @@ for(const path of terrain.water){
   }
 }
 
-export function lineOfSight(a,b,extra=0,ruined=null){
+export function lineOfSight(a,b,extra=0,ruined=null,targetExtra=0){
   const dist=distance(a,b)
-  const steps=Math.ceil(dist/10),y0=height(a.x,a.z)+3.2+extra,y1=height(b.x,b.z)+2.8
+  const steps=Math.ceil(dist/10),y0=height(a.x,a.z)+3.2+extra,y1=height(b.x,b.z)+2.8+targetExtra
   for(let i=1;i<steps;i++){
     const t=i/steps,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t
     const obs=obstacleAt(x,z,ruined)

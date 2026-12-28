@@ -12,7 +12,9 @@ test('three distinct seats, host permissions, bot seats and resume over local so
     let s=new WebSocket(host.url.replace('http','ws')+'/ws')
     sockets.push(s)
     const messages=[]
-    s.on('message',m=>{messages.push(JSON.parse(m));s.emit('update')})
+    const errors=[]
+    s.on('message',m=>{const p=JSON.parse(m);if(p.type==='error')errors.push(p);messages.push(p);s.emit('update')})
+    s.errors=errors
     s.expect=async type=>{
       while(!messages.some(m=>m.type===type))await once(s,'update')
       return messages.splice(messages.findIndex(m=>m.type===type),1)[0]
@@ -75,7 +77,9 @@ test('host transfer on leave, occupied port fallback, and LAN bind',{timeout:100
     const s=new WebSocket(baseUrl.replace('http','ws')+'/ws')
     sockets.push(s)
     const messages=[]
-    s.on('message',m=>{messages.push(JSON.parse(m));s.emit('update')})
+    const errors=[]
+    s.on('message',m=>{const p=JSON.parse(m);if(p.type==='error')errors.push(p);messages.push(p);s.emit('update')})
+    s.errors=errors
     s.expect=async (type,pred=()=>true)=>{
       while(!messages.some(m=>m.type===type&&pred(m)))await once(s,'update')
       return messages.splice(messages.findIndex(m=>m.type===type&&pred(m)),1)[0]
@@ -114,4 +118,17 @@ test('host transfer on leave, occupied port fallback, and LAN bind',{timeout:100
   assert.equal(started.host,2)
   assert.deepEqual(started.state.groups,[0,1,0])
   assert.deepEqual(started.state.sides.map(s=>s.bot),[true,true,false])
+
+  // Empty bomb/drone & stale droneInput must be silently ignored (no 'Order unavailable.' error spam)
+  const errsBefore=guestSock.errors.length
+  guestSock.say({type:'bomb'})
+  guestSock.say({type:'drone'})
+  guestSock.say({type:'droneInput',aim:0,pitch:0,throttle:1,strafe:0})
+  guestSock.say({type:'droneInput',aim:NaN,pitch:0,throttle:1,strafe:0})
+  // Follow with a valid state tick and confirm zero error packets were emitted
+  const nextState=await guestSock.expect('state')
+  assert.equal(guestSock.errors.length,errsBefore,'no error toasts emitted for ignored FPS pickup/drone commands')
+  assert.equal(nextState.state.flying,false)
+  assert.equal(nextState.state.bombs,0)
+  assert.equal(nextState.state.droneAmmo,0)
 })

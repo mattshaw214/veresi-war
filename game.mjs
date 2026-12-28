@@ -1,5 +1,5 @@
 import {BASES,POINTS,SIZE,terrain,clamp,distance,height,lineOfSight,walkable,roadAt,houseIndexAt,housesNear} from './public/world.js'
-import {TYPES,ECON,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN} from './public/rules.js'
+import {TYPES,ECON,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN,PICKUP,BOMB,DRONE} from './public/rules.js'
 import {pathTo,dry} from './navigation.mjs'
 
 const validPoint=m=>Number.isFinite(m.x)&&Number.isFinite(m.z)&&m.x>=0&&m.z>=0&&m.x<=SIZE&&m.z<=SIZE
@@ -28,6 +28,7 @@ export class Game{
     this.uid=0
     this.cid=0
     this.seed=seed>>>0
+    this.pickupSeed=(seed?(seed>>>0):0x51a7f064)>>>0
     this.groups=validGroups(groups)?[...groups]:[0,1,2]
     this.points=POINTS.map((p,i)=>({...p,owner:i<3?i:-1,by:-1,progress:0}))
     this.units=[]
@@ -35,11 +36,14 @@ export class Game{
     this.ruined=new Set()
     this.houseDamage=new Map()
     this.craters=[]
+    this.pickups=[]
+    this.pickupRespawns=[]
     this.sides=BASES.map((p,i)=>({
       team:i,bot:bots.includes(i),cash:ECON.startReserves,storage:ECON.baseStorage,
       income:ECON.baseIncome[i],demand:0,drain:0,efficiency:1,capacity:ECON.baseCapacity[i],
       spawnPoint:i,rallies:POINTS.map(()=>null),
-      queue:[],out:false,driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:''
+      queue:[],out:false,driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:'',
+      bombs:0,bombCd:0,droneAmmo:0,drone:null,droneInput:null
     }))
     for(const [team,p] of BASES.entries()){
       const a=bearing(p,{x:3000,z:3000})
@@ -48,6 +52,8 @@ export class Game{
         this.spawn(team,kind,p.x+Math.sin(a+off)*127,p.z+Math.cos(a+off)*127)
       }
     }
+    for(let i=0;i<PICKUP.bombCount;i++)this.spawnPickup('bomb')
+    for(let i=0;i<PICKUP.droneCount;i++)this.spawnPickup('drone')
   }
   isAlly(a,b){
     return a>=0&&b>=0&&this.groups[a]===this.groups[b]
@@ -66,10 +72,42 @@ export class Game{
   addEffect(type,team,x,z,tx=x,tz=z){
     this.effects.push({id:++this.uid,type,x,z,tx,tz,at:this.time,team})
   }
+  pickupRand(){
+    this.pickupSeed=(Math.imul(1664525,this.pickupSeed)+1013904223)>>>0
+    return this.pickupSeed/4294967296
+  }
+  spawnPickup(kind){
+    const margin=120
+    const tryPlace=(minSpace,attempts)=>{
+      for(let k=0;k<attempts;k++){
+        const x=margin+this.pickupRand()*(SIZE-margin*2)
+        const z=margin+this.pickupRand()*(SIZE-margin*2)
+        if(!walkable(x,z,this.ruined)||houseIndexAt(x,z,this.ruined,4)>=0)continue
+        const p={x,z}
+        if(BASES.some(b=>inRange(b,p,PICKUP.baseClearance)))continue
+        if(this.pickups.some(t=>inRange(t,p,minSpace)))continue
+        const tok={id:++this.uid,kind,x:round(x),z:round(z)}
+        this.pickups.push(tok)
+        return tok
+      }
+      return null
+    }
+    return tryPlace(PICKUP.minSpacing,300)||tryPlace(100,150)
+  }
+  canUseFpsTools(team){
+    const s=this.sides[team]
+    if(!s||s.bot||s.out||this.winner!==null||s.driving==null)return null
+    return this.units.find(u=>u.id===s.driving&&u.team===team&&u.hp>0&&mobile(u))||null
+  }
+  seesPos(team,pos,targetExtra=0){
+    if(this.sides[team].out||this.winner!==null)return true
+    if(this.points.some(p=>this.isAlly(team,p.owner)&&inRange(p,pos,p.base?860:470)&&lineOfSight(p,pos,20,this.ruined,targetExtra)))return true
+    if(this.units.some(v=>this.isAlly(team,v.team)&&v.hp>0&&inRange(v,pos,spotting(v))&&lineOfSight(v,pos,v.team===2?12:4,this.ruined,targetExtra)))return true
+    return this.sides.some(s=>s.drone&&this.isAlly(team,s.team)&&inRange(s.drone,pos,DRONE.sight)&&lineOfSight(s.drone,pos,Math.max(4,s.drone.y-height(s.drone.x,s.drone.z)),this.ruined,targetExtra))
+  }
   sees(team,u){
-    if(this.isAlly(team,u.team)||this.sides[team].out||this.winner!==null)return true
-    if(this.points.some(p=>this.isAlly(team,p.owner)&&inRange(p,u,p.base?860:470)&&lineOfSight(p,u,20,this.ruined)))return true
-    return this.units.some(v=>this.isAlly(team,v.team)&&v.hp>0&&inRange(v,u,spotting(v))&&lineOfSight(v,u,v.team===2?12:4,this.ruined))
+    if(this.isAlly(team,u.team))return true
+    return this.seesPos(team,u,0)
   }
   addCrater(x,z,r,depth){
     const cx=Math.round(clamp(x,8,SIZE-8)),cz=Math.round(clamp(z,8,SIZE-8))
@@ -191,14 +229,57 @@ export class Game{
       return moved
     }
     if(m.type==='drive'){
+      if(side.bot)return false
       if(m.id!==null&&!ours.some(u=>u.id===m.id&&mobile(u)))return false
+      if(side.drone){side.drone=null;side.droneInput=null}
       side.driving=m.id;side.input=null
       return true
     }
     if(m.type==='input'){
-      if(side.driving==null||![m.aim,m.turn,m.throttle].every(Number.isFinite))return false
+      if(side.bot||side.driving==null||side.drone||![m.aim,m.turn,m.throttle].every(Number.isFinite))return false
       const pitch=Number.isFinite(m.pitch)?clamp(m.pitch,-0.55,0.35):-0.04
       side.input={at:this.time,aim:delta(m.aim),pitch,turn:clamp(m.turn,-1,1),throttle:clamp(m.throttle,-1,1),fire:m.fire===true}
+      return true
+    }
+    if(m.type==='bomb'){
+      const u=this.canUseFpsTools(team)
+      if(!u||side.drone||side.bombs<=0||side.bombCd>0)return false
+      side.bombs--
+      side.bombCd=BOMB.cooldown
+      this.blastArea(team,u.x,u.z,BOMB.radius,BOMB.houseDamage,BOMB.craterR,BOMB.craterDepth)
+      this.addEffect('boom',team,u.x,u.z)
+      for(const v of this.units){
+        if(!this.isEnemy(team,v.team)||v.hp<=0||!inRange(v,u,BOMB.radius))continue
+        const frac=clamp(distance(v,u)/BOMB.radius,0,1)
+        v.hp-=Math.round(BOMB.damageMax-(BOMB.damageMax-BOMB.damageMin)*frac)
+      }
+      return true
+    }
+    if(m.type==='drone'){
+      if(side.bot)return false
+      if(side.drone){
+        side.drone=null
+        side.droneInput=null
+        return true
+      }
+      const u=this.canUseFpsTools(team)
+      if(!u||side.droneAmmo<=0)return false
+      side.droneAmmo--
+      side.input=null
+      u.speed=0;u.path=[];u.goal=null;u.focus=null
+      side.drone={team,x:u.x,y:height(u.x,u.z)+DRONE.launchAlt,z:u.z,yaw:u.turret,pitch:0,left:DRONE.duration}
+      side.droneInput=null
+      return true
+    }
+    if(m.type==='droneInput'){
+      if(side.bot||!side.drone||![m.aim,m.pitch,m.throttle,m.strafe].every(Number.isFinite))return false
+      side.droneInput={
+        at:this.time,
+        aim:delta(m.aim),
+        pitch:clamp(m.pitch,DRONE.pitchMin,DRONE.pitchMax),
+        throttle:clamp(m.throttle,-1,1),
+        strafe:clamp(m.strafe,-1,1)
+      }
       return true
     }
     if(m.type==='barrage'){
@@ -372,7 +453,7 @@ export class Game{
   }
   eliminate(team,reason){
     const s=this.sides[team]
-    s.out=true;s.driving=null;s.reason=reason;s.queue=[]
+    s.out=true;s.driving=null;s.input=null;s.drone=null;s.droneInput=null;s.reason=reason;s.queue=[]
     this.units=this.units.filter(u=>u.team!==team)
     for(const p of this.points)if(p.owner===team){p.owner=-1;p.by=-1;p.progress=0}
   }
@@ -579,9 +660,99 @@ export class Game{
       this.command(team,{type:'order',ids:idleForward.map(u=>u.id),x:goal.x,z:goal.z})
     }
   }
+  detonateDrone(side,d){
+    this.blastArea(side.team,d.x,d.z,DRONE.blastRadius,DRONE.houseDamage,DRONE.craterR,DRONE.craterDepth)
+    this.addEffect('boom',side.team,d.x,d.z)
+    for(const v of this.units){
+      if(!this.isEnemy(side.team,v.team)||v.hp<=0||!inRange(v,d,DRONE.blastRadius))continue
+      const frac=clamp(distance(v,d)/DRONE.blastRadius,0,1)
+      v.hp-=Math.round(DRONE.damageMax-(DRONE.damageMax-DRONE.damageMin)*frac)
+    }
+    side.drone=null
+    side.droneInput=null
+  }
+  stepDrones(dt){
+    for(const s of this.sides){
+      const d=s.drone
+      if(!d)continue
+      const hostAlive=!s.bot&&!s.out&&s.driving!=null&&this.units.some(u=>u.id===s.driving&&u.team===s.team&&u.hp>0&&mobile(u))
+      if(!hostAlive){s.drone=null;s.droneInput=null;continue}
+      d.left-=dt
+      if(d.left<=0){s.drone=null;s.droneInput=null;continue}
+      const inp=s.droneInput
+      if(inp&&this.time-inp.at<=0.45){
+        d.yaw=inp.aim
+        d.pitch=inp.pitch
+        let th=inp.throttle,st=inp.strafe
+        const mag=Math.hypot(th,st)
+        if(mag>1){th/=mag;st/=mag}
+        const fx=Math.sin(d.yaw),fz=Math.cos(d.yaw)
+        const rx=-Math.cos(d.yaw),rz=Math.sin(d.yaw)
+        d.x=clamp(d.x+(fx*th+rx*st)*DRONE.speed*dt,4,SIZE-4)
+        d.z=clamp(d.z+(fz*th+rz*st)*DRONE.speed*dt,4,SIZE-4)
+        d.y+=th*DRONE.speed*Math.sin(d.pitch)*dt
+      }
+      const ground=height(d.x,d.z)
+      d.y=clamp(d.y,ground+DRONE.minAlt,ground+DRONE.maxAlt)
+      let hit=false
+      for(const v of this.units){
+        if(!this.isEnemy(s.team,v.team)||v.hp<=0)continue
+        const dy=height(v.x,v.z)+2-d.y
+        if((v.x-d.x)**2+(v.z-d.z)**2+dy*dy<=DRONE.hitRadius**2){hit=true;break}
+      }
+      if(!hit){
+        const hIdx=houseIndexAt(d.x,d.z,this.ruined,DRONE.buildingPad)
+        if(hIdx>=0){
+          const [,,,kind=0]=terrain.houses[hIdx]
+          const roofY=height(d.x,d.z)+(kind===8?16:kind>=6?10.5:7.5)
+          if(d.y<=roofY)hit=true
+        }
+      }
+      if(hit)this.detonateDrone(s,d)
+    }
+  }
+  stepPickups(){
+    if(this.pickupRespawns.length){
+      const due=[]
+      this.pickupRespawns=this.pickupRespawns.filter(r=>{
+        if(r.at<=this.time){due.push(r.kind);return false}
+        return true
+      })
+      for(const kind of due)this.spawnPickup(kind)
+    }
+    if(!this.pickups.length)return
+    for(const s of this.sides){
+      if(s.bot||s.out||s.driving==null||s.drone)continue
+      const u=this.units.find(v=>v.id===s.driving&&v.team===s.team&&v.hp>0&&mobile(v))
+      if(!u)continue
+      this.pickups=this.pickups.filter(tok=>{
+        if(!inRange(u,tok,PICKUP.collectRadius))return true
+        if(tok.kind==='bomb'&&s.bombs<BOMB.cap){
+          s.bombs++
+          this.pickupRespawns.push({kind:'bomb',at:this.time+PICKUP.respawn})
+          return false
+        }
+        if(tok.kind==='drone'&&s.droneAmmo<DRONE.cap){
+          s.droneAmmo++
+          this.pickupRespawns.push({kind:'drone',at:this.time+PICKUP.respawn})
+          return false
+        }
+        return true
+      })
+    }
+  }
   tick(dt){
     if(this.winner!==null)return
     this.time+=dt
+    for(const s of this.sides){
+      s.bombCd=Math.max(0,s.bombCd-dt)
+      if(s.bot){
+        if(s.driving!=null){s.driving=null;s.input=null}
+        if(s.drone){s.drone=null;s.droneInput=null}
+      }else if(s.out&&s.drone){
+        s.drone=null;s.droneInput=null
+      }
+    }
     for(const w of this.effects){
       if(w.type==='warning'&&this.time-w.at>=3){
         w.type='boom';w.at=this.time
@@ -594,9 +765,14 @@ export class Game{
     }
     this.effects=this.effects.filter(e=>e.type==='warning'||this.time-e.at<(e.type==='shot'?.5:e.type==='collapse'?2.4:1.6))
     for(const u of this.units)if(u.hp>0)this.steer(u,dt)
+    this.stepDrones(dt)
+    this.stepPickups()
     this.units=this.units.filter(u=>{
       if(u.hp>0)return true
-      if(this.sides[u.team].driving===u.id)this.sides[u.team].driving=null
+      const owner=this.sides[u.team]
+      if(owner.driving===u.id){
+        owner.driving=null;owner.input=null;owner.drone=null;owner.droneInput=null
+      }
       this.addEffect('boom',u.team,u.x,u.z)
       return false
     })
@@ -617,10 +793,26 @@ export class Game{
   snapshot(team){
     const s=this.sides[team]
     const visible=this.units.filter(u=>this.sees(team,u))
+    const pickups=this.pickups.filter(p=>this.seesPos(team,p,0)).map(({id,kind,x,z})=>({id,kind,x,z}))
+    const drones=[]
+    for(const o of this.sides){
+      const d=o.drone
+      if(!d)continue
+      const targetExtra=Math.max(0,d.y-height(d.x,d.z)-2.8)
+      if(this.isAlly(team,o.team)||this.seesPos(team,d,targetExtra)){
+        drones.push({
+          team:o.team,x:round(d.x),y:round(d.y),z:round(d.z),yaw:d.yaw,pitch:d.pitch,
+          ...(o.team===team?{left:round(d.left)}:{})
+        })
+      }
+    }
     const effects=this.effects.filter(e=>this.isAlly(team,e.team)||e.type==='warning'||s.out||
-      visible.some(v=>inRange(v,e,e.type==='collapse'||e.type==='boom'?450:220)||inRange(v,{x:e.tx,z:e.tz},220)))
+      visible.some(v=>inRange(v,e,e.type==='collapse'||e.type==='boom'?450:220)||inRange(v,{x:e.tx,z:e.tz},220))||
+      drones.some(d=>inRange(d,e,450)))
     return {time:round(this.time),winner:this.winner,winnerGroup:this.winnerGroup,groups:this.groups,
-      points:this.points,driving:s.driving,
+      points:this.points,driving:s.driving,flying:!!s.drone,
+      bombs:s.bombs,bombCooldown:round(s.bombCd),droneAmmo:s.droneAmmo,
+      pickups,drones,
       supply:Math.floor(s.cash),storage:s.storage,income:round(s.income),
       demand:round(s.demand),drain:round(s.drain),efficiency:round(s.efficiency),capacity:s.capacity,
       spawnPoint:s.spawnPoint,rallies:s.rallies,

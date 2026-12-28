@@ -18,3 +18,43 @@ export const ECON={
   maxQueue:8
 }
 export const LIMIT=14, GUN_LIMIT=6, BUILD_RADIUS=460, CAP_RADIUS=135, AOE=160, COOLDOWN=70
+
+export const PICKUP={
+  bombCount:6,
+  droneCount:4,
+  collectRadius:18,
+  respawn:22,
+  minSpacing:250,
+  baseClearance:250
+}
+
+export const BOMB={
+  cap:3,
+  radius:90,
+  damageMax:95,
+  damageMin:35,
+  cooldown:4,
+  houseDamage:65,
+  craterR:12,
+  craterDepth:1.9
+}
+
+export const DRONE={
+  cap:2,
+  speed:38,
+  launchAlt:8,
+  minAlt:4,
+  maxAlt:90,
+  pitchMin:-1.05,
+  pitchMax:0.75,
+  duration:16,
+  sight:260,
+  hitRadius:7,
+  buildingPad:2,
+  blastRadius:28,
+  damageMax:70,
+  damageMin:25,
+  houseDamage:40,
+  craterR:6.5,
+  craterDepth:1.2
+}

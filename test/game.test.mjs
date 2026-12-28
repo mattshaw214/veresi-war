@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Game,spotting} from '../game.mjs'
-import {BASES,terrain,distance,walkable,lineOfSight,surfaceHeight,height} from '../public/world.js'
-import {TYPES} from '../public/rules.js'
+import {BASES,SIZE,terrain,distance,walkable,lineOfSight,surfaceHeight,height} from '../public/world.js'
+import {TYPES,PICKUP,BOMB,DRONE} from '../public/rules.js'
 import {pathTo,clear} from '../navigation.mjs'
 const play=(g,t)=>{for(let i=0;i<Math.round(t*20);i++)g.tick(.05)}
 const own=(g,s)=>g.units.filter(u=>u.team===s&&u.kind!=='gun')
@@ -194,4 +194,212 @@ test('bots respect fog of war, form waves, and finish a three-way match',()=>{
   assert.equal(g.effects.some(e=>e.type==='warning'),false)
   while(g.winner===null&&g.time<1800)g.tick(.25)
   assert.ok(g.winner===0||g.winner===1||g.winner===2)
+})
+
+test('FPS pickups spawn distinctly on seed=0, enforce human-only + fog + caps + 22s respawn',()=>{
+  const g=new Game([1],0,[0,1,2]) // team 0 human, team 1 bot, team 2 human
+  assert.equal(g.pickups.filter(p=>p.kind==='bomb').length,PICKUP.bombCount)
+  assert.equal(g.pickups.filter(p=>p.kind==='drone').length,PICKUP.droneCount)
+  // All tokens walkable, away from bases, and mutually distinct even with seed=0
+  for(let i=0;i<g.pickups.length;i++){
+    const p=g.pickups[i]
+    assert.ok(walkable(p.x,p.z),'pickup on walkable ground')
+    for(const b of BASES)assert.ok(distance(p,b)>=PICKUP.baseClearance,'pickup clear of bases')
+    for(let j=i+1;j<g.pickups.length;j++){
+      assert.ok(distance(p,g.pickups[j])>=100,'pickups are distinct positions')
+    }
+  }
+
+  const bombTok=g.pickups.find(p=>p.kind==='bomb')
+  const droneTok=g.pickups.find(p=>p.kind==='drone')
+  const hTank=own(g,0)[0]
+  const botTank=own(g,1)[0]
+
+  // Fog filtering: driving a human tank far from a token must NOT reveal tokens in fog
+  const farTok=g.pickups.find(p=>distance(p,BASES[0])>1500)
+  assert.ok(farTok)
+  assert.ok(g.command(0,{type:'drive',id:hTank.id}))
+  assert.equal(g.snapshot(0).pickups.some(p=>p.id===farTok.id),false,'driving does not bypass fog for pickups')
+
+  // Bot tank driving over token does NOT collect and cannot call drive/bomb/drone
+  place(botTank,bombTok.x,bombTok.z)
+  play(g,0.2)
+  assert.equal(g.sides[1].bombs,0,'bot does not collect pickups')
+  assert.equal(g.command(1,{type:'drive',id:botTank.id}),false,'bot cannot drive')
+
+  // Map-commanded human tank (driving=null) does NOT collect
+  assert.ok(g.command(0,{type:'drive',id:null}))
+  place(hTank,bombTok.x,bombTok.z)
+  play(g,0.2)
+  assert.equal(g.sides[0].bombs,0,'map-commanded human tank does not collect')
+
+  // Driven human FPS tank collects bomb and drone tokens
+  assert.ok(g.command(0,{type:'drive',id:hTank.id}))
+  play(g,0.1)
+  assert.equal(g.sides[0].bombs,1,'driven human tank collects bomb')
+  assert.equal(g.pickups.some(p=>p.id===bombTok.id),false,'collected token removed')
+
+  place(hTank,droneTok.x,droneTok.z)
+  play(g,0.1)
+  assert.equal(g.sides[0].droneAmmo,1,'driven human tank collects drone')
+
+  // Inventory persists across switching tanks & leaving FPS, but caps leave tokens on ground
+  g.sides[0].bombs=BOMB.cap
+  const anotherBomb=g.pickups.find(p=>p.kind==='bomb')
+  place(hTank,anotherBomb.x,anotherBomb.z)
+  play(g,0.1)
+  assert.equal(g.sides[0].bombs,BOMB.cap)
+  assert.ok(g.pickups.some(p=>p.id===anotherBomb.id),'full inventory leaves token on ground')
+
+  // Respawn timing: after 21s still missing, after 22.5s replaced
+  play(g,20.8)
+  assert.equal(g.pickups.filter(p=>p.kind==='bomb').length,PICKUP.bombCount-1)
+  play(g,1.5)
+  assert.equal(g.pickups.filter(p=>p.kind==='bomb').length,PICKUP.bombCount,'bomb token respawns after 22s')
+  assert.equal(g.pickups.filter(p=>p.kind==='drone').length,PICKUP.droneCount,'drone token respawns after 22s')
+
+  // Eliminated observer cannot use stored bombs or drones
+  for(const u of own(g,0))u.hp=0
+  play(g,0.1)
+  assert.equal(g.sides[0].out,true)
+  assert.equal(g.command(0,{type:'bomb'}),false)
+  assert.equal(g.command(0,{type:'drone'}),false)
+})
+
+test('Star Fox bomb damages enemies and buildings, enforces cooldown, and spares self and co-op allies',()=>{
+  const g=new Game([],11,[0,0,1]) // 0 + 1 allied vs 2
+  const driver=own(g,0)[0]
+  const ally=own(g,1)[0]
+  const enemy=own(g,2)[0]
+  const enemyHeavy=g.spawn(2,'heavy',3000,3000)
+
+  place(driver,3000,3000)
+  place(ally,3030,3000)
+  place(enemy,3040,3000)
+  place(enemyHeavy,3085,3000) // inside 90m radius
+  const selfHp=driver.hp, allyHp=ally.hp, enemyHp=enemy.hp, heavyHp=enemyHeavy.hp
+
+  assert.ok(g.command(0,{type:'drive',id:driver.id}))
+  g.sides[0].bombs=2
+  assert.ok(g.command(0,{type:'bomb'}))
+  assert.equal(g.sides[0].bombs,1)
+  assert.equal(driver.hp,selfHp,'detonating tank takes no damage')
+  assert.equal(ally.hp,allyHp,'co-op ally takes no damage')
+  assert.ok(enemy.hp<enemyHp,'enemy inside blast takes heavy damage')
+  assert.ok(enemyHeavy.hp<heavyHp,'enemy near rim takes falloff damage')
+  assert.ok(enemyHp-enemy.hp>heavyHp-enemyHeavy.hp,'damage falls off with distance')
+  assert.ok(g.effects.some(e=>e.type==='boom'&&e.team===0),'emits boom effect')
+  assert.ok(g.craters.length>0,'adds blast crater')
+
+  // Cooldown prevents instant multi-bomb spam
+  assert.equal(g.command(0,{type:'bomb'}),false,'bomb rejected during cooldown')
+  play(g,BOMB.cooldown+0.1)
+  assert.ok(g.command(0,{type:'bomb'}),'bomb allowed again after cooldown')
+})
+
+test('kamikaze drone 3D flight, over-roof clearance, kamikaze blast, recall, timeout, and lifecycle safety',()=>{
+  const g=new Game([],19,[0,0,1]) // 0 + 1 allied vs 2
+  const driver=own(g,0)[0]
+  const otherTank=own(g,0)[1]
+  const ally=own(g,1)[0]
+  const enemy=own(g,2)[0]
+
+  place(driver,3000,3000)
+  driver.speed=18
+  assert.ok(g.command(0,{type:'drive',id:driver.id}))
+  g.sides[0].bombs=2
+  g.sides[0].droneAmmo=2
+
+  // Launch drone -> zeroes parked tank speed, blocks tank input and bomb, ally sees drone
+  assert.ok(g.command(0,{type:'drone'}))
+  assert.equal(g.sides[0].droneAmmo,1)
+  assert.equal(driver.speed,0,'parked tank stops immediately on drone launch')
+  assert.equal(g.command(0,{type:'input',aim:0,pitch:0,turn:0,throttle:1,fire:true}),false,'tank input rejected while flying')
+  assert.equal(g.command(0,{type:'bomb'}),false,'bomb rejected while flying')
+  const ownSnap=g.snapshot(0)
+  const allySnap=g.snapshot(1)
+  assert.equal(ownSnap.flying,true)
+  assert.equal(ownSnap.driving,driver.id)
+  assert.ok(ownSnap.drones.some(d=>d.team===0&&d.left>0),'owner sees own drone with timer')
+  assert.ok(allySnap.drones.some(d=>d.team===0&&d.left===undefined),'co-op ally sees partner drone without private timer')
+  assert.equal(g.command(1,{type:'droneInput',aim:0,pitch:0,throttle:1,strafe:0}),false,'ally cannot steer partner drone')
+
+  // Malformed droneInput rejected
+  assert.equal(g.command(0,{type:'droneInput',aim:NaN,pitch:0,throttle:1,strafe:0}),false)
+
+  // 3D flight input moves, strafes, dives, and clamps to altitude & map bounds
+  const startX=g.sides[0].drone.x, startZ=g.sides[0].drone.z, startY=g.sides[0].drone.y
+  assert.ok(g.command(0,{type:'droneInput',aim:0,pitch:0.5,throttle:1,strafe:0}))
+  play(g,0.3)
+  assert.ok(g.sides[0].drone.z>startZ+8,'forward throttle moves drone forward')
+  assert.ok(g.sides[0].drone.y>startY+2,'positive pitch climbs drone')
+  g.sides[0].drone.x=SIZE-2; g.sides[0].drone.y=height(SIZE-4,3000)+200
+  play(g,0.05)
+  assert.ok(g.sides[0].drone.x<=SIZE-4,'drone x clamped to map boundary')
+  assert.ok(g.sides[0].drone.y<=height(g.sides[0].drone.x,g.sides[0].drone.z)+DRONE.maxAlt+0.01,'drone altitude clamped to maxAlt')
+
+  // 3D over-roof pass-through vs building-wall collision
+  const houseIdx=terrain.houses.findIndex(([hx,hz])=>hx>500&&hx<5500&&hz>500&&hz<5500)
+  const [hx,hz]=terrain.houses[houseIdx]
+  g.sides[0].drone.x=hx; g.sides[0].drone.z=hz; g.sides[0].drone.y=height(hx,hz)+45
+  play(g,0.15)
+  assert.ok(g.sides[0].drone,'drone flying high over an intact building roof does NOT detonate')
+
+  // Flying into an enemy unit detonates in 3D, damages enemy, spares ally, and snaps back to tank
+  place(enemy,2600,2600)
+  place(ally,2612,2600)
+  const eHp=enemy.hp, aHp=ally.hp
+  g.sides[0].drone.x=2600; g.sides[0].drone.z=2595; g.sides[0].drone.y=height(2600,2600)+3
+  play(g,0.05)
+  assert.equal(g.sides[0].drone,null,'kamikaze ends drone flight')
+  assert.equal(g.sides[0].driving,driver.id,'control returns to parked tank')
+  assert.ok(enemy.hp<eHp,'kamikaze damages enemy')
+  assert.equal(ally.hp,aHp,'kamikaze does not damage co-op ally')
+
+  // Flying into an intact building wall (y <= roofY) detonates and damages the building
+  g.sides[0].droneAmmo=2
+  assert.ok(g.command(0,{type:'drone'}))
+  g.sides[0].drone.x=hx; g.sides[0].drone.z=hz; g.sides[0].drone.y=height(hx,hz)+4
+  play(g,0.05)
+  assert.equal(g.sides[0].drone,null,'flying into intact building below roof height detonates')
+  assert.ok(g.ruined.has(houseIdx)||g.houseDamage.has(houseIdx),'drone impact damages building')
+
+  // Recall via drone command -> no explosion, no refund
+  assert.ok(g.command(0,{type:'drone'}))
+  assert.equal(g.sides[0].droneAmmo,0)
+  const boomCount=g.effects.filter(e=>e.type==='boom').length
+  assert.ok(g.command(0,{type:'drone'}),'second drone command recalls airborne drone')
+  assert.equal(g.sides[0].drone,null)
+  assert.equal(g.sides[0].droneAmmo,0,'recall does not refund drone')
+  assert.equal(g.effects.filter(e=>e.type==='boom').length,boomCount,'recall produces no blast')
+
+  // Timeout after 16s -> no blast, no refund, returns to tank
+  g.sides[0].droneAmmo=2
+  assert.ok(g.command(0,{type:'drone'}))
+  play(g,DRONE.duration+0.2)
+  assert.equal(g.sides[0].drone,null,'drone times out after 16s')
+  assert.equal(g.sides[0].driving,driver.id,'returns to parked tank on timeout')
+
+  // Switching tanks via drive cancels active drone cleanly
+  assert.ok(g.command(0,{type:'drone'}))
+  assert.ok(g.command(0,{type:'drive',id:otherTank.id}))
+  assert.equal(g.sides[0].drone,null,'switching driven tank cancels airborne drone')
+
+  // Destroying parked tank while flying drops drone and leaves FPS
+  g.sides[0].droneAmmo=1
+  assert.ok(g.command(0,{type:'drone'}))
+  otherTank.hp=0
+  play(g,0.1)
+  assert.equal(g.sides[0].drone,null,'losing parked tank destroys drone')
+  assert.equal(g.sides[0].driving,null,'losing parked tank exits FPS')
+
+  // Bot takeover cancels any active drone & clears driving
+  const survivor=own(g,0)[0]
+  assert.ok(g.command(0,{type:'drive',id:survivor.id}))
+  g.sides[0].droneAmmo=1
+  assert.ok(g.command(0,{type:'drone'}))
+  g.sides[0].bot=true
+  play(g,0.05)
+  assert.equal(g.sides[0].drone,null,'bot takeover drops active drone')
+  assert.equal(g.sides[0].driving,null,'bot takeover clears driving')
 })

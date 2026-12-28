@@ -147,9 +147,21 @@ kbd{font:600 12px Barlow;border-radius:3px;background:#d3d9bb20;padding:2px 5px;
 #strike{position:absolute;left:var(--edge);bottom:calc(var(--edge) + 152px);color:#f5c990}
 #hint{width:max-content;max-width:calc(100vw - 770px);font-size:14px;bottom:var(--edge);color:#f5e8c9;padding:9px 13px}
 #driver{left:var(--edge);bottom:var(--edge)}
+#arsenal{left:var(--edge);bottom:calc(var(--edge) + 84px);padding:8px 14px;gap:14px;font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums}
+#arsenal .item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#arsenal .item.empty{opacity:.52}
+#arsenal .dot{width:10px;height:10px;transform:rotate(45deg);border:1.5px solid #121a16;display:inline-block}
+#arsenal .dot.bomb{background:#ffae2b}
+#arsenal .dot.drone{background:#47ddff}
+#arsenal .cd{color:#ffaa88;font-size:12px}
+#arsenal .live{color:#7eefff;font-size:12px}
 #return{right:var(--edge);bottom:var(--edge);position:absolute}
 #nextObs{right:calc(var(--edge) + 148px);bottom:var(--edge);position:absolute}
-#wheel.observer #reticle,#wheel.observer #ballistics{display:none}
+#wheel.observer #reticle,#wheel.observer #ballistics,#wheel.observer #arsenal,#wheel.observer #droneReticle{display:none}
+#wheel.flying #reticle,#wheel.flying #ballistics{display:none}
+#droneReticle{pointer-events:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:42px;height:42px;border:1.5px dashed #7eeeff;border-radius:100%;display:grid;place-content:center;box-shadow:0 0 8px #18c8ff66}
+#droneReticle b{width:5px;height:5px;border-radius:50%;background:#aef8ff;box-shadow:0 0 6px #47ddff}
+#droneReticle small{position:absolute;top:-26px;left:50%;transform:translateX(-50%);white-space:nowrap;color:#aef8ff;font:700 13px Barlow;text-shadow:0 1px 4px #000}
 #wheel.locked{cursor:none}
 #driveHelp{left:50%;bottom:var(--edge);transform:translateX(-50%);white-space:nowrap;font-size:14px}
 #labels,#reticle{pointer-events:none;position:absolute}
