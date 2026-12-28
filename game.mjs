@@ -52,11 +52,17 @@ export class Game{
         this.spawn(team,kind,p.x+Math.sin(a+off)*127,p.z+Math.cos(a+off)*127)
       }
     }
-    // Place 1 bomb and 1 drone along each village's approach road (290–520m out),
-    // then distribute the remaining pickups across the contested battlefield.
+    // Place 2 bombs and 2 drones outside each village (270–680m out),
+    // 1 bomb and 1 drone near each neutral supply sector, then fill the rest across the map.
     for(const b of BASES){
-      this.spawnPickupNear('bomb',b,290,520)
-      this.spawnPickupNear('drone',b,290,520)
+      this.spawnPickupNear('bomb',b,270,520)
+      this.spawnPickupNear('drone',b,270,520)
+      this.spawnPickupNear('bomb',b,360,680)
+      this.spawnPickupNear('drone',b,360,680)
+    }
+    for(const p of POINTS.slice(3)){
+      if(this.pickups.filter(t=>t.kind==='bomb').length<PICKUP.bombCount)this.spawnPickupNear('bomb',p,80,360)
+      if(this.pickups.filter(t=>t.kind==='drone').length<PICKUP.droneCount)this.spawnPickupNear('drone',p,80,360)
     }
     while(this.pickups.filter(p=>p.kind==='bomb').length<PICKUP.bombCount)this.spawnPickup('bomb')
     while(this.pickups.filter(p=>p.kind==='drone').length<PICKUP.droneCount)this.spawnPickup('drone')
