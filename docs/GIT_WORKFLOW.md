@@ -4,8 +4,8 @@ Veresi War uses Git worktrees so multiple people or coding agents can work on se
 
 ## Branch Model
 
-- `game/veresi-war` (and fast-forwarded `main`): primary integration branch; always kept clean and green (`npm test`).
-- `feat/<name>` (or `side/<name>`): isolated feature branches checked out in sibling worktrees under `../veresi-war-worktrees/<name>`.
+- `main`: default integration branch on GitHub (`origin/main`); always kept clean and green (`npm test`).
+- `feat/<name>` (or `side/<name>`): isolated feature branches checked out in sibling worktrees under `../veresi-war-worktrees/<name>`, pushed to GitHub for PRs or merged back locally.
 
 ## Quick Start
 

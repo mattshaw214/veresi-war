@@ -49,7 +49,7 @@ case "$cmd" in
 
   merge)
     raw="${1:?Usage: $0 merge <name> [target-branch]}"
-    target="${2:-game/veresi-war}"
+    target="${2:-main}"
     slug="$(slug_of "$raw")"
     branch="feat/$slug"
     dir="$WT_BASE/$slug"
@@ -70,11 +70,6 @@ case "$cmd" in
       exit 1
     fi
     git -C "$ROOT" merge --no-ff "$branch" -m "Merge $branch into $target"
-    if [ "$target" = "game/veresi-war" ] && git -C "$ROOT" show-ref --verify --quiet refs/heads/main; then
-      if git -C "$ROOT" merge-base --is-ancestor main game/veresi-war; then
-        git -C "$ROOT" branch -f main game/veresi-war
-      fi
-    fi
     echo "Running post-merge tests in $ROOT..."
     (cd "$ROOT" && npm test)
     echo "Merged $branch into $target."
