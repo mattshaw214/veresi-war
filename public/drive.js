@@ -1,6 +1,6 @@
 import * as T from '/vendor/three.module.js'
-import {BASES,height,surfaceHeight,lineOfSight,clamp} from './world.js'
-import {AOE} from './rules.js'
+import {BASES,terrain,height,surfaceHeight,lineOfSight,houseIndexAt,clamp} from './world.js'
+import {TYPES,AOE} from './rules.js'
 import {vehicleModel,shoeModel,debrisModel,updateTracks,steps,randomSequence} from './drive-models.js'
 import {landscape} from './drive-land.js'
 
@@ -395,9 +395,41 @@ export class Drive {
       const d=Math.sqrt(sqDist(u,v))
       if(d<1600)project(v,'p'+i,16.3,d)
     })
+    // Compute exact projected 3D ballistic impact point matching server traceManualShot()
+    this.lastImpact=this.computeImpact(state,u,pitch,camera)
     this.effects.finish(state)
     this.renderer.render(this.scene,camera)
     return labels
+  }
+  computeImpact(state,u,pitch,camera) {
+    const spec=TYPES[u.kind]
+    if(!spec)return null
+    const maxD=spec.range
+    const fx=Math.sin(u.turret),fz=Math.cos(u.turret)
+    const y0=height(u.x,u.z)+2.35
+    const tanP=Math.tan(clamp(pitch??-0.04,-0.45,0.28))
+    const ruined=state.ruined?.length?new Set(state.ruined):null
+    let ix=u.x+fx*maxD,iz=u.z+fz*maxD,iy=surfaceHeight(ix,iz,state.craters),dist=maxD,hitKind='range'
+    for(let d=10;d<=maxD;d+=5){
+      const x=u.x+fx*d,z=u.z+fz*d
+      const rayY=y0+tanP*d-0.00018*d*d
+      const hIdx=houseIndexAt(x,z,ruined,1.5)
+      if(hIdx>=0){
+        const [,,,kind=0]=terrain.houses[hIdx]
+        const roofY=height(x,z)+(kind===8?16:kind>=6?10.5:7.5)
+        if(rayY<=roofY){ix=x;iz=z;iy=Math.max(height(x,z)+1,rayY);dist=d;hitKind='house';break}
+      }
+      const gy=surfaceHeight(x,z,state.craters)
+      if(rayY<=gy){ix=x;iz=z;iy=gy;dist=d;hitKind='ground';break}
+    }
+    const p=new T.Vector3(ix,iy,iz).project(camera)
+    if(p.z>1||p.z<-1)return null
+    return {
+      x:(p.x+1)*this.width/2,
+      y:(1-p.y)*this.height/2,
+      dist:Math.round(dist),
+      hitKind
+    }
   }
   dispose() {
     const materials=new Set([this.armor]),geometries=new Set([this.shoe]),textures=new Set()

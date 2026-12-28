@@ -879,40 +879,40 @@ function updateHUD(){
         const retSmall=$('reticle').querySelector('small')
         retSmall.textContent=u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY')
         $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
-        renderBallistics(u)
       }
     }
   }
 }
 
-// Render calibrated dotted ballistic drop stadia below the main reticle
-// Matches server gravity drop in game.mjs: rayY = y0 + tan(pitch)*d - 0.00018*d^2 -> angle = atan(0.00018*d)
-function renderBallistics(u){
+// Render dynamic dotted ballistic drop line ending at the EXACT projected 3D bullet landing point.
+// Hidden when aiming level/close (bullet lands inside the reticle); extends subtly for longer shots.
+function renderBallistics(impact){
   const svg=$('ballistics')
-  if(!svg||!u)return
-  const h=window.innerHeight||900
-  const fov=zoomScope?16:55
-  const key=`${u.kind}:${fov}:${h}`
+  if(!svg)return
+  if(!impact||currState?.driving==null){
+    if(svg.innerHTML)svg.innerHTML=''
+    return
+  }
+  const cx=window.innerWidth/2,cy=window.innerHeight/2
+  const dx=impact.x-cx,dy=impact.y-cy
+  // Keep clean: hide when impact is inside/at the main reticle rim or too far down into own tank hull
+  const rim=zoomScope?38:28
+  const maxDown=zoomScope?window.innerHeight*0.42:window.innerHeight*0.24
+  if(dy<=rim||dy>maxDown||Math.abs(dx)>180){
+    if(svg.innerHTML)svg.innerHTML=''
+    return
+  }
+  const len=Math.hypot(dx,dy)
+  const sx=dx*(rim/len),sy=dy*(rim/len)
+  const key=`${Math.round(dx)}:${Math.round(dy)}:${impact.dist}`
   if(svg.dataset.key===key)return
   svg.dataset.key=key
-  const f=(h/2)/Math.tan((fov*Math.PI/180)/2)
-  const maxRange=TYPES[u.kind].range
-  const maxY=Math.min(h*0.38,f*0.00018*maxRange)
-  const parts=[
-    `<line x1="0" y1="8" x2="0" y2="${maxY.toFixed(1)}" stroke="#fff6cf" stroke-opacity="0.72" stroke-width="1.5" stroke-dasharray="2.5 5.5" stroke-linecap="round"/>`
-  ]
-  for(let d=100;d<=maxRange;d+=100){
-    const y=f*0.00018*d
-    if(y>h*0.38)break
-    const major=zoomScope||d%200===0
-    const half=major?9:5
-    parts.push(`<line x1="${-half}" y1="${y.toFixed(1)}" x2="${half}" y2="${y.toFixed(1)}" stroke="#fff6cf" stroke-opacity="${major?0.9:0.65}" stroke-width="${major?1.6:1.2}" stroke-linecap="round"/>`)
-    parts.push(`<circle cx="0" cy="${y.toFixed(1)}" r="${major?2.1:1.6}" fill="#ffe88a"/>`)
-    if(major){
-      parts.push(`<text x="${half+6}" y="${(y+3.5).toFixed(1)}" fill="#fff6d6" fill-opacity="0.92" font-family="Barlow, sans-serif" font-size="11" font-weight="700">${d}m</text>`)
-    }
-  }
-  svg.innerHTML=parts.join('')
+  svg.innerHTML=`
+    <line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${dx.toFixed(1)}" y2="${dy.toFixed(1)}" stroke="#fff6cf" stroke-opacity="0.72" stroke-width="1.5" stroke-dasharray="2.5 5" stroke-linecap="round"/>
+    <circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="3.4" fill="none" stroke="#ffe885" stroke-width="1.6"/>
+    <circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="1.4" fill="#fffbe0"/>
+    <text x="${(dx+9).toFixed(1)}" y="${(dy+3.5).toFixed(1)}" fill="#fff6d6" fill-opacity="0.9" font-family="Barlow, sans-serif" font-size="11" font-weight="700">${impact.dist}m</text>
+  `
 }
 
 // Render detailed Logistics & Intel info pages
@@ -1153,6 +1153,7 @@ function frame(now){
     if(drive){
       const labels=drive.render(interpState,active3D,aimYaw,pitch,zoomScope)
       renderDriveLabels(labels,interpState)
+      renderBallistics(interpState.driving!=null?drive.lastImpact:null)
     }
     map.renderRadar(radarCanvas,interpState,seat.team,active3D,aimYaw)
   }else{
@@ -1597,22 +1598,26 @@ mapCanvas.addEventListener('dblclick',e=>{
   }
 })
 
-// 3D world canvas mouse aiming (driving) or free orbit (observer)
+// 3D world mouse aiming (driving) or free orbit (observer)
+// Listen on window so clicks ALWAYS work when pointer is locked to document.body!
 let lastPointer=null
 worldCanvas.addEventListener('contextmenu',e=>e.preventDefault())
-worldCanvas.addEventListener('pointerdown',e=>{
+window.addEventListener('contextmenu',e=>{
+  if(screen==='battle'&&currState&&(currState.driving!=null||spectateId!=null)&&document.pointerLockElement){
+    e.preventDefault()
+  }
+})
+window.addEventListener('pointerdown',e=>{
+  if(screen!=='battle'||!currState)return
+  if($('manual').open||$('result').open||$('info').open)return
+  const observing=currState.driving==null&&spectateId!=null
+  if(currState.driving==null&&!observing)return
+  const locked=!!document.pointerLockElement
+  if(!locked&&e.target!==worldCanvas)return
   sfx.unlock()
-  const observing=currState?.driving==null&&spectateId!=null
-  if(currState?.driving==null&&!observing)return
-  const wasLocked=!!document.pointerLockElement
-  if(!wasLocked)requestLock()
+  if(!locked)requestLock()
   if(e.button===0){
-    if(!observing&&wasLocked){
-      mouseDownWorld=true
-      fireQueued=true
-      sendDriveInput(true)
-    }else if(!observing&&!wasLocked){
-      // First click re-locks aim immediately and still fires if user holds/clicks intentionally
+    if(!observing){
       mouseDownWorld=true
       fireQueued=true
       sendDriveInput(true)
@@ -1779,10 +1784,6 @@ window.addEventListener('resize',()=>{
     map.fit(window.innerWidth>545?panelW:0)
   }
   if(drive)drive.resize()
-  if(currState?.driving!=null){
-    const u=currState.units.find(v=>v.id===currState.driving)
-    if(u)renderBallistics(u)
-  }
 })
 
 // Boot sequence
