@@ -86,14 +86,20 @@ test('host transfer on leave, occupied port fallback, and LAN bind',{timeout:100
   }
 
   const [hostSock,guestSock]=await Promise.all([connect(first.url),connect(first.url)])
-  hostSock.say({type:'create',team:0})
+  hostSock.say({type:'create',team:0,groups:[0,0,1]})
   const seatA=await hostSock.expect('seat')
+  // Inspecting a Co-op room includes its alliance groups
+  guestSock.say({type:'inspect',code:seatA.code})
+  const info=await guestSock.expect('info')
+  assert.deepEqual(info.groups,[0,0,1])
+  // Guest joins team 2 (originally Solo) -> server auto-allies the 2 humans (0 & 2) vs the 1 Bot (1)!
   guestSock.say({type:'join',code:seatA.code,team:2})
   await guestSock.expect('seat')
-  await guestSock.expect('lobby')
+  const autoCoop=await guestSock.expect('lobby')
+  assert.deepEqual(autoCoop.groups,[0,1,0])
 
-  // Host switches lobby to 2v1 Co-op (Veresegyház + Szada vs Erdőkertes)
-  guestSock.say({type:'mode',groups:[0,1,0]})
+  // Guest cannot change mode; host can switch to any 2v1 matchup
+  guestSock.say({type:'mode',groups:[0,0,1]})
   assert.ok((await guestSock.expect('error')).message)
   hostSock.say({type:'mode',groups:[0,1,0]})
   const coopLobby=await guestSock.expect('lobby',m=>m.groups?.[0]===m.groups?.[2])

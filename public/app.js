@@ -174,7 +174,8 @@ let resuming=false
 let screen='home' // 'home' | 'enter' | 'joining' | 'lobby' | 'battle'
 let selectedTeam=0
 let homeMode='ffa' // 'ffa' | 'coop'
-let inspectInfo=null // {code, seats:[bool,bool,bool]}
+let homeSoloEnemy=2 // solo opponent index in 2v1 co-op on Home screen
+let inspectInfo=null // {code, seats:[bool,bool,bool], groups?:[0,1,2]}
 let seat=null // {team, token, host, code, lanUrl, solo}
 let lobbySeats=[false,false,false]
 let lobbyGroups=[0,1,2]
@@ -311,6 +312,22 @@ function renderVillages(){
     const anyOpen=taken.some(v=>!v)
     $('claim').disabled=!anyOpen||!!taken[selectedTeam]
   }
+  renderCoopPicker()
+}
+
+function renderCoopPicker(){
+  const row=$('coopRow')
+  const show=screen==='home'&&homeMode==='coop'
+  row.hidden=!show
+  if(!show)return
+  const others=[0,1,2].filter(i=>i!==selectedTeam)
+  if(!others.includes(homeSoloEnemy))homeSoloEnemy=others[others.length-1]
+  const sel=$('coopEnemy')
+  sel.innerHTML=others.map(i=>{
+    const ally=others.find(x=>x!==i)
+    return `<option value="${i}">${BASES[i].name} (Allied w/ ${BASES[ally].name})</option>`
+  }).join('')
+  sel.value=String(homeSoloEnemy)
 }
 
 // Build production buttons once (Total Annihilation streaming: show /s drain + total cost)
@@ -340,7 +357,9 @@ function updateHomeView(){
     $('joining').hidden=screen!=='joining'
     $('lobby').hidden=screen!=='lobby'
     $('pickTitle').textContent=screen==='joining'&&inspectInfo
-      ?`Join room ${inspectInfo.code}`
+      ?(isCoopGroups(inspectInfo.groups)
+        ?`Join ${inspectInfo.code} · Co-op (2v1 vs Bot)`
+        :`Join room ${inspectInfo.code}`)
       :'Choose your village'
     renderVillages()
     if(screen==='lobby'&&seat)renderLobby()
@@ -360,6 +379,17 @@ function renderLobby(){
   for(const btn of $('lobbyMode').querySelectorAll('[data-mode]')){
     btn.classList.toggle('active',btn.dataset.mode===(coop?'coop':'ffa'))
     btn.disabled=!isHost
+  }
+  const hint=$('modeHint')
+  if(coop){
+    const allies=[0,1,2].filter(i=>i!==soloIdx).map(i=>BASES[i].name).join(' & ')
+    const soloName=BASES[soloIdx].name+(lobbySeats[soloIdx]?'':' (Bot)')
+    hint.hidden=false
+    hint.textContent=isHost
+      ?`${allies} vs ${soloName} · Click any badge to switch the solo side.`
+      :`${allies} vs ${soloName}`
+  }else{
+    hint.hidden=true
   }
   $('roster').innerHTML=BASES.map((b,i)=>{
     const human=lobbySeats[i]
@@ -555,7 +585,7 @@ function handleMessage(m){
   }
 
   if(m.type==='info'){
-    inspectInfo={code:m.code,seats:m.seats}
+    inspectInfo={code:m.code,seats:m.seats,groups:m.groups||[0,1,2]}
     screen='joining'
     updateHomeView()
     return
@@ -1223,6 +1253,11 @@ $('modePick').addEventListener('click',e=>{
   for(const b of $('modePick').querySelectorAll('[data-mode]')){
     b.classList.toggle('active',b.dataset.mode===homeMode)
   }
+  renderCoopPicker()
+})
+
+$('coopEnemy').addEventListener('change',e=>{
+  homeSoloEnemy=Number(e.target.value)
 })
 
 $('lobbyMode').addEventListener('click',e=>{
@@ -1240,13 +1275,13 @@ $('roster').addEventListener('click',e=>{
 
 $('solo').addEventListener('click',()=>{
   sfx.unlock()
-  const groups=homeMode==='coop'?defaultCoopGroups(selectedTeam):[0,1,2]
+  const groups=homeMode==='coop'?groupsWithSolo(homeSoloEnemy):[0,1,2]
   send({type:'create',team:selectedTeam,solo:true,groups})
 })
 
 $('create').addEventListener('click',()=>{
   sfx.unlock()
-  const groups=homeMode==='coop'?defaultCoopGroups(selectedTeam):[0,1,2]
+  const groups=homeMode==='coop'?groupsWithSolo(homeSoloEnemy):[0,1,2]
   send({type:'create',team:selectedTeam,solo:false,groups})
 })
 

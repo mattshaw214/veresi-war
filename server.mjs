@@ -161,13 +161,21 @@ export async function startServer({port=8745,lan=false}={}){
             welcome();return
           }
           if(existing.game)return err('This battle is already underway.')
-          if(m.type==='inspect')return send(socket,{type:'info',code:existing.code,seats:existing.seats.map(Boolean)})
+          if(m.type==='inspect')return send(socket,{type:'info',code:existing.code,seats:existing.seats.map(Boolean),groups:existing.groups})
           if(!seatOK(m.team)||existing.seats[m.team])return err('Village already claimed. Choose another.')
           room=existing
         }else return err('Create or join a room first.')
         team=m.team
         room.empty=null
         room.seats[team]={socket,token:randomBytes(20).toString('hex')}
+        // In a 2v1 Co-op lobby, automatically pair 2 human players together against the 1 bot
+        if(!room.game&&new Set(room.groups).size===2){
+          const humans=[0,1,2].filter(i=>room.seats[i]?.socket)
+          if(humans.length===2){
+            const bot=[0,1,2].find(i=>!room.seats[i]?.socket)
+            if(bot!==undefined)room.groups=[0,1,2].map(i=>i===bot?1:0)
+          }
+        }
         welcome()
         if(room.solo)start(room)
         return

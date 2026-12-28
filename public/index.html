@@ -26,6 +26,10 @@
       <button type="button" data-mode="ffa" class="active">Free-for-all (1v1v1)</button>
       <button type="button" data-mode="coop">Co-op (2v1)</button>
     </div>
+    <div id="coopRow" hidden>
+      <label for="coopEnemy">Solo opponent</label>
+      <select id="coopEnemy"></select>
+    </div>
     <button class="gold wide" id="solo"><i data-i="play"></i>Play solo</button>
     <div class="pair">
       <button id="create"><i data-i="plus"></i>Host game</button>
@@ -45,6 +49,7 @@
       <button type="button" data-mode="ffa" class="active">Free-for-all</button>
       <button type="button" data-mode="coop">Co-op (2v1)</button>
     </div>
+    <p id="modeHint" hidden></p>
     <div id="roster"></div>
     <label class="eyebrow" for="invite" id="linkLabel">Invite link</label>
     <div class="row"><input id="invite" readonly><button id="copy" aria-label="Copy invitation"><i data-i="copy"></i></button></div>
