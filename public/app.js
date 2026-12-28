@@ -1317,12 +1317,13 @@ $('again').addEventListener('click',()=>{
 })
 $('exit').addEventListener('click',()=>resetToHome(true))
 
-// Radar click returns to map centered on clicked location
+// Radar click returns to map centered on clicked location (matching zoomed radar view)
 radarCanvas.addEventListener('click',e=>{
   if(!currState||(currState.driving==null&&spectateId==null))return
   const r=radarCanvas.getBoundingClientRect()
-  const wx=clamp((e.clientX-r.left)/r.width*SIZE,0,SIZE)
-  const wz=clamp((e.clientY-r.top)/r.height*SIZE,0,SIZE)
+  const v=map.radarView||{x0:0,z0:0,span:SIZE}
+  const wx=clamp(v.x0+(e.clientX-r.left)/r.width*v.span,0,SIZE)
+  const wz=clamp(v.z0+(e.clientY-r.top)/r.height*v.span,0,SIZE)
   map.centerOn(wx,wz)
   exitDrive()
 })

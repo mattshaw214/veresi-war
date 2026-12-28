@@ -890,75 +890,133 @@ export class MapView{
     if(!radarCanvas||!state)return
     const ctx=radarCanvas.getContext('2d')
     const w=radarCanvas.width,h=radarCanvas.height
-    const s=w/SIZE
+    const driven=state.units.find(u=>u.id===drivenId)||null
+    // Auto-zoom minimap (~2.7x tactical window) around the controlled/observed tank
+    const span=driven?2200:SIZE
+    const x0=driven?clamp(driven.x-span/2,0,SIZE-span):0
+    const z0=driven?clamp(driven.z-span/2,0,SIZE-span):0
+    this.radarView={x0,z0,span}
+    const s=w/span
+    const rx=x=>(x-x0)*s
+    const rz=z=>(z-z0)*s
+
     ctx.clearRect(0,0,w,h)
     ctx.fillStyle='#969a6f'
     ctx.fillRect(0,0,w,h)
     if(this.atlasReady){
-      // Crop playable 2400x2400 region at (960, 240) from 4320x2880 atlas
-      ctx.drawImage(this.atlas,960,240,2400,2400,0,0,w,h)
+      // Playable 0..6000m maps to (960, 240, 2400, 2400) in atlas.webp (0.4 px/m)
+      ctx.drawImage(this.atlas,960+x0*ATLAS_SCALE,240+z0*ATLAS_SCALE,span*ATLAS_SCALE,span*ATLAS_SCALE,0,0,w,h)
     }
 
-    // Fog on radar (updated live while driving)
+    // Fog on radar (updated live while driving, cropped to zoomed view)
     const side=state.sides[myTeam]
     if(state.winner===null&&side&&!side.out){
       this.updateFog(state,myTeam)
-      ctx.drawImage(this.fogCanvas,0,0,w,h)
+      const fs=FOG_SIZE/SIZE
+      ctx.drawImage(this.fogCanvas,x0*fs,z0*fs,span*fs,span*fs,0,0,w,h)
     }
 
-    // Effects (warning circles & booms)
+    // Effects (warning circles & explosions)
     for(const e of state.effects){
       if(e.type==='warning'){
         ctx.save()
         ctx.beginPath()
-        ctx.arc(e.x*s,e.z*s,AOE*s,0,Math.PI*2)
-        ctx.fillStyle='rgba(240,86,44,0.32)'
+        ctx.arc(rx(e.x),rz(e.z),AOE*s,0,Math.PI*2)
+        ctx.fillStyle='rgba(240,86,44,0.34)'
         ctx.fill()
         ctx.strokeStyle='#ff7440'
-        ctx.lineWidth=2
+        ctx.lineWidth=3
         ctx.stroke()
         ctx.restore()
       }
     }
 
     // Points
+    ctx.save()
+    ctx.font='700 13px Barlow, sans-serif'
+    ctx.textAlign='center'
     for(const p of state.points){
-      const px=p.x*s,pz=p.z*s
+      const px=rx(p.x),pz=rz(p.z)
+      if(px<-20||pz<-20||px>w+20||pz>h+20)continue
       ctx.beginPath()
-      ctx.arc(px,pz,p.base?8:5,0,Math.PI*2)
+      ctx.arc(px,pz,p.base?10:7,0,Math.PI*2)
       ctx.fillStyle=p.owner>=0?TEAM_FILL[p.owner]:'#f8f6ee'
       ctx.fill()
       ctx.strokeStyle='#16201c'
+      ctx.lineWidth=2.5
+      ctx.stroke()
+      if(driven){
+        ctx.lineWidth=3.5
+        ctx.strokeStyle='rgba(14,22,18,0.85)'
+        ctx.strokeText(p.name,px,pz+21)
+        ctx.fillStyle='#f6efd9'
+        ctx.fillText(p.name,px,pz+21)
+      }
+    }
+    ctx.restore()
+
+    // Other units first so controlled tank always draws cleanly on top
+    for(const u of state.units){
+      if(u.id===drivenId)continue
+      const ux=rx(u.x),uz=rz(u.z)
+      if(ux<-12||uz<-12||ux>w+12||uz>h+12)continue
+      ctx.beginPath()
+      ctx.arc(ux,uz,5.5,0,Math.PI*2)
+      ctx.fillStyle=TEAM_FILL[u.team]
+      ctx.fill()
+      ctx.strokeStyle='#111a16'
       ctx.lineWidth=2
       ctx.stroke()
     }
 
-    // Units
-    let driven=null
-    for(const u of state.units){
-      if(u.id===drivenId)driven=u
-      const ux=u.x*s,uz=u.z*s
-      ctx.beginPath()
-      ctx.arc(ux,uz,u.id===drivenId?6:4.2,0,Math.PI*2)
-      ctx.fillStyle=u.id===drivenId?'#fff4bf':TEAM_FILL[u.team]
-      ctx.fill()
-      ctx.strokeStyle='#111a16'
-      ctx.lineWidth=1.5
-      ctx.stroke()
-    }
-
-    // Driven unit view cone
+    // Controlled / observed tank: unmistakable bright yellow beacon, FOV cone & directional arrow
     if(driven){
-      const ux=driven.x*s,uz=driven.z*s
+      const ux=rx(driven.x),uz=rz(driven.z)
+      const pulse=0.5+0.5*Math.sin(performance.now()*0.008)
+
+      // Yellow aim/view cone
       ctx.save()
       ctx.translate(ux,uz)
       ctx.rotate(-aimYaw)
       ctx.beginPath()
       ctx.moveTo(0,0)
-      ctx.lineTo(-26,64)
-      ctx.lineTo(26,64)
+      ctx.lineTo(-44,110)
+      ctx.lineTo(44,110)
       ctx.closePath()
-      ctx.fillStyle='rgba(255,244,191,0.24)'
+      ctx.fillStyle='rgba(255,232,64,0.28)'
+      ctx.fill()
+      ctx.strokeStyle='rgba(255,236,96,0.72)'
+      ctx.lineWidth=1.8
+      ctx.stroke()
+      ctx.restore()
+
+      // Pulsing outer yellow beacon ring
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(ux,uz,15+pulse*7,0,Math.PI*2)
+      ctx.strokeStyle=`rgba(255,230,56,${0.88-pulse*0.45})`
+      ctx.lineWidth=3
+      ctx.stroke()
+
+      // Solid dark halo + bright electric-yellow hull chevron pointing along tank yaw
+      ctx.translate(ux,uz)
+      ctx.rotate(-driven.yaw)
+      ctx.beginPath()
+      ctx.moveTo(0,14)
+      ctx.lineTo(10,-9)
+      ctx.lineTo(0,-5)
+      ctx.lineTo(-10,-9)
+      ctx.closePath()
+      ctx.fillStyle='#ffe636'
+      ctx.strokeStyle='#121915'
+      ctx.lineWidth=3.5
+      ctx.stroke()
+      ctx.fill()
+
+      // Bright center dot
+      ctx.beginPath()
+      ctx.arc(0,1,3.2,0,Math.PI*2)
+      ctx.fillStyle='#fffef0'
       ctx.fill()
       ctx.restore()
     }
