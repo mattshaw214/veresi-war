@@ -773,6 +773,7 @@ function updateHUD(){
   const hasRally=!!currState.rallies?.[spIdx]
   $('setRally').classList.toggle('gold',placeMode==='rally')
   $('setRally').innerHTML=`${icon('flag')}${placeMode==='rally'?'Click map':(hasRally?'Move rally':'Rally')}`
+  $('clearRally').hidden=!hasRally
 
   // Production panel (TA streaming: queue anytime within unit/queue caps)
   $('count').textContent=`${mobiles.length+queuedMobile}/${LIMIT} units · ${guns.length+queuedGuns}/${GUN_LIMIT} guns · ${activeLines}/${cap} lines`
@@ -1277,6 +1278,13 @@ $('setRally').addEventListener('click',()=>{
   updateHUD()
 })
 
+$('clearRally').addEventListener('click',()=>{
+  if(!currState)return
+  placeMode=null
+  send({type:'rally',point:currState.spawnPoint,x:null,z:null})
+  toast('Rally point cleared',1600)
+})
+
 $('builds').addEventListener('click',e=>{
   const btn=e.target.closest('[data-build]')
   if(!btn||btn.disabled)return
@@ -1360,8 +1368,15 @@ mapCanvas.addEventListener('pointerdown',e=>{
     }
     const ids=[...selected]
     if(!ids.length){
+      const spIdx=currState.spawnPoint??seat.team
+      const spPt=currState.points[spIdx]
+      if(spPt&&distance(world,spPt)<120&&currState.rallies?.[spIdx]){
+        send({type:'rally',point:spIdx,x:null,z:null})
+        toast('Rally point cleared',1600)
+        return
+      }
       const tx=clamp(world.x,4,SIZE-4),tz=clamp(world.z,4,SIZE-4)
-      send({type:'rally',point:currState.spawnPoint,x:Math.round(tx),z:Math.round(tz)})
+      send({type:'rally',point:spIdx,x:Math.round(tx),z:Math.round(tz)})
       map.addPing(tx,tz,'#7ae8d0','rally')
       return
     }
@@ -1617,8 +1632,14 @@ window.addEventListener('keydown',e=>{
     }
     if(myOut)return
     if(e.code==='KeyR'){
-      placeMode=placeMode==='rally'?null:'rally'
-      updateHUD()
+      if(e.shiftKey){
+        placeMode=null
+        send({type:'rally',point:currState.spawnPoint,x:null,z:null})
+        toast('Rally point cleared',1600)
+      }else{
+        placeMode=placeMode==='rally'?null:'rally'
+        updateHUD()
+      }
       return
     }
     if(e.code==='KeyA'){
