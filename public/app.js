@@ -46,34 +46,80 @@ class Sound{
     $('sound').innerHTML=icon(this.enabled?'vol':'mute')
     if(this.enabled)this.unlock()
   }
-  play(kind,gain=0.18){
+  play(kind,gain=0.26,closeup=false){
     if(!this.enabled||!this.ctx||this.ctx.state!=='running')return
-    const t=this.ctx.currentTime
-    if(kind==='shot'||kind==='boom'||kind==='hit'){
-      const dur=kind==='boom'?0.55:kind==='shot'?0.22:0.16
-      const buf=this.ctx.createBuffer(1,Math.floor(this.ctx.sampleRate*dur),this.ctx.sampleRate)
-      const data=buf.getChannelData(0)
-      for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*Math.exp(-i/(data.length*(kind==='boom'?0.32:0.2)))
-      const src=this.ctx.createBufferSource()
-      src.buffer=buf
-      const filter=this.ctx.createBiquadFilter()
-      filter.type='lowpass'
-      filter.frequency.setValueAtTime(kind==='boom'?420:kind==='shot'?950:700,t)
-      const g=this.ctx.createGain()
-      g.gain.setValueAtTime(gain*(kind==='boom'?1.3:1),t)
-      g.gain.exponentialRampToValueAtTime(0.001,t+dur)
-      src.connect(filter).connect(g).connect(this.ctx.destination)
-      src.start(t)
-      if(kind==='shot'||kind==='boom'){
-        const osc=this.ctx.createOscillator()
-        const og=this.ctx.createGain()
+    const ctx=this.ctx,t=ctx.currentTime
+    const boost=closeup?1.55:1
+    if(kind==='shot'||kind==='boom'||kind==='hit'||kind==='collapse'){
+      // Soft saturation shaper for heavy cannon/blast punch
+      if(!this.curve){
+        const curve=new Float32Array(256)
+        for(let i=0;i<256;i++){const x=i*2/255-1;curve[i]=Math.tanh(x*3.2)}
+        this.curve=curve
+      }
+      const makeNoise=(dur,decay)=>{
+        const buf=ctx.createBuffer(1,Math.floor(ctx.sampleRate*dur),ctx.sampleRate)
+        const d=buf.getChannelData(0)
+        for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.exp(-i/(d.length*decay))
+        const src=ctx.createBufferSource();src.buffer=buf;return src
+      }
+      const shaper=ctx.createWaveShaper();shaper.curve=this.curve
+
+      if(kind==='shot'){
+        // 1. Sharp supersonic crack transient
+        const crack=makeNoise(0.11,0.12)
+        const hp=ctx.createBiquadFilter();hp.type='bandpass';hp.frequency.setValueAtTime(1950,t);hp.Q.value=0.9
+        const cg=ctx.createGain();cg.gain.setValueAtTime(gain*1.35*boost,t);cg.gain.exponentialRampToValueAtTime(0.001,t+0.11)
+        crack.connect(hp).connect(shaper).connect(cg).connect(ctx.destination);crack.start(t)
+
+        // 2. Heavy cannon roar + valley echo tail
+        const roar=makeNoise(0.68,0.24)
+        const lp=ctx.createBiquadFilter();lp.type='lowpass'
+        lp.frequency.setValueAtTime(1400,t);lp.frequency.exponentialRampToValueAtTime(190,t+0.62)
+        const rg=ctx.createGain();rg.gain.setValueAtTime(gain*1.2*boost,t);rg.gain.exponentialRampToValueAtTime(0.001,t+0.68)
+        roar.connect(lp).connect(shaper).connect(rg).connect(ctx.destination);roar.start(t)
+
+        // 3. Chest-thumping sub-bass breach punch
+        const osc=ctx.createOscillator(),og=ctx.createGain()
         osc.type='triangle'
-        osc.frequency.setValueAtTime(kind==='boom'?92:135,t)
-        osc.frequency.exponentialRampToValueAtTime(32,t+(kind==='boom'?0.38:0.15))
-        og.gain.setValueAtTime(gain*0.9,t)
-        og.gain.exponentialRampToValueAtTime(0.001,t+(kind==='boom'?0.4:0.17))
-        osc.connect(og).connect(this.ctx.destination)
-        osc.start(t);osc.stop(t+0.42)
+        osc.frequency.setValueAtTime(175,t);osc.frequency.exponentialRampToValueAtTime(28,t+0.34)
+        og.gain.setValueAtTime(gain*1.45*boost,t);og.gain.exponentialRampToValueAtTime(0.001,t+0.36)
+        osc.connect(shaper).connect(og).connect(ctx.destination);osc.start(t);osc.stop(t+0.38)
+      }else if(kind==='collapse'){
+        // Building collapse: initial blast + cascading masonry rumble & crackling timber
+        const blast=makeNoise(1.35,0.34)
+        const lp=ctx.createBiquadFilter();lp.type='lowpass'
+        lp.frequency.setValueAtTime(680,t);lp.frequency.exponentialRampToValueAtTime(120,t+1.25)
+        const bg=ctx.createGain();bg.gain.setValueAtTime(gain*1.45*boost,t);bg.gain.exponentialRampToValueAtTime(0.001,t+1.35)
+        blast.connect(lp).connect(shaper).connect(bg).connect(ctx.destination);blast.start(t)
+
+        const sub=ctx.createOscillator(),sg=ctx.createGain()
+        sub.type='sine';sub.frequency.setValueAtTime(88,t);sub.frequency.exponentialRampToValueAtTime(24,t+0.65)
+        sg.gain.setValueAtTime(gain*1.3*boost,t);sg.gain.exponentialRampToValueAtTime(0.001,t+0.68)
+        sub.connect(sg).connect(ctx.destination);sub.start(t);sub.stop(t+0.7)
+
+        for(let k=0;k<4;k++){
+          const at=t+0.08+k*0.17
+          const crumb=makeNoise(0.28,0.35)
+          const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.setValueAtTime(480+k*140,at);bp.Q.value=1.1
+          const cg=ctx.createGain();cg.gain.setValueAtTime(gain*(0.7-k*0.12)*boost,at);cg.gain.exponentialRampToValueAtTime(0.001,at+0.28)
+          crumb.connect(bp).connect(cg).connect(ctx.destination);crumb.start(at)
+        }
+      }else{
+        // Ground / armor detonation ('boom' or 'hit')
+        const big=kind==='boom'
+        const dur=big?0.95:0.42
+        const src=makeNoise(dur,big?0.32:0.22)
+        const lp=ctx.createBiquadFilter();lp.type='lowpass'
+        lp.frequency.setValueAtTime(big?880:1150,t);lp.frequency.exponentialRampToValueAtTime(140,t+dur)
+        const g=ctx.createGain();g.gain.setValueAtTime(gain*(big?1.5:0.95)*boost,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur)
+        src.connect(lp).connect(shaper).connect(g).connect(ctx.destination);src.start(t)
+
+        const osc=ctx.createOscillator(),og=ctx.createGain()
+        osc.type='triangle'
+        osc.frequency.setValueAtTime(big?115:140,t);osc.frequency.exponentialRampToValueAtTime(25,t+(big?0.52:0.24))
+        og.gain.setValueAtTime(gain*(big?1.35:0.85)*boost,t);og.gain.exponentialRampToValueAtTime(0.001,t+(big?0.55:0.26))
+        osc.connect(shaper).connect(og).connect(ctx.destination);osc.start(t);osc.stop(t+0.58)
       }
     }else if(kind==='warning'){
       for(let i=0;i<2;i++){
@@ -105,8 +151,9 @@ class Sound{
       this.seen.add(e.id)
       if(state.time-e.at>0.6&&e.type!=='warning')continue
       const d=focus?distance(focus,e):0
-      const att=focus?clamp(1-d/2600,0.18,1):0.55
-      this.play(e.type,0.16*att)
+      const att=focus?clamp(1-d/2400,0.16,1):0.55
+      const closeup=driveId!=null&&d<65
+      this.play(e.type,0.24*att,closeup)
     }
   }
 }
@@ -142,11 +189,13 @@ let resultShownFor=null
 let toastTimer=null
 let copyTimer=null
 
-// 3D driving state
+// 3D driving & observer state
 let drive=null
 let groundPromise=null
 let groundCanvas=null
 let driveId=null
+let spectateId=null
+let wasOut=false
 let aimYaw=0
 let pitch=-0.08
 let zoomScope=false
@@ -301,14 +350,23 @@ function enterBattleView(){
 
 function syncModeVisibility(){
   if(screen!=='battle')return
-  const driving=currState?.driving!=null
-  $('command').hidden=driving
-  $('map').hidden=driving
-  $('wheel').hidden=!driving
-  $('world').hidden=!driving
-  if(driving){
-    if(driveId!==currState.driving){
-      driveId=currState.driving
+  const myOut=!!(seat&&currState?.sides[seat.team]?.out)
+  if(!myOut)spectateId=null
+  const viewId=currState?.driving??(myOut?spectateId:null)
+  const in3D=viewId!=null
+  const observing=currState?.driving==null&&spectateId!=null
+  $('command').hidden=in3D
+  $('map').hidden=in3D
+  $('wheel').hidden=!in3D
+  $('world').hidden=!in3D
+  $('wheel').classList.toggle('observer',observing)
+  $('nextObs').hidden=!observing
+  $('driveHelp').innerHTML=observing
+    ?'OBSERVER MODE &nbsp;·&nbsp; Mouse &nbsp; Orbit　·　Shift &nbsp; Zoom　·　N &nbsp; Next Tank　·　Tab &nbsp; Map'
+    :'WASD &nbsp; Drive　·　Mouse &nbsp; Aim　·　Click &nbsp; Fire　·　Shift &nbsp; Scope'
+  if(in3D){
+    if(driveId!==viewId){
+      driveId=viewId
       const u=currState.units.find(v=>v.id===driveId)
       if(u){
         aimYaw=u.turret
@@ -390,7 +448,10 @@ function resetToHome(notifyServer=true){
   selected.clear()
   placeMode=null
   driveId=null
+  spectateId=null
+  wasOut=false
   resultShownFor=null
+  $('map').classList.remove('eliminated')
   $('connecting').hidden=true
   if($('result').open)$('result').close()
   if($('manual').open)$('manual').close()
@@ -464,7 +525,10 @@ function handleMessage(m){
       prevState=m.state
       selected.clear()
       placeMode=null
+      spectateId=null
+      wasOut=false
       resultShownFor=null
+      $('map').classList.remove('eliminated')
       if($('result').open)$('result').close()
     }else{
       prevState=currState
@@ -472,9 +536,26 @@ function handleMessage(m){
     currState=m.state
     stateAt=performance.now()
 
-    // Prune dead units from selection
-    const aliveIds=new Set(currState.units.filter(u=>u.team===seat.team&&u.kind!=='gun').map(u=>u.id))
-    for(const id of [...selected])if(!aliveIds.has(id))selected.delete(id)
+    const mySide=currState.sides[seat.team]
+    if(mySide?.out&&!wasOut){
+      wasOut=true
+      placeMode=null
+      selected.clear()
+      toast(`Defeated — ${mySide.reason||'Eliminated'}. Press Tab or double-click any tank to observe.`,5000)
+    }
+
+    // Prune dead units from selection; if observing a destroyed unit, jump to next living mobile unit
+    const validIds=new Set(currState.units.filter(u=>(mySide?.out||u.team===seat.team)&&u.kind!=='gun').map(u=>u.id))
+    for(const id of [...selected])if(!validIds.has(id))selected.delete(id)
+    if(spectateId!=null&&!validIds.has(spectateId)){
+      const next=currState.units.find(u=>u.kind!=='gun')
+      if(next){
+        spectateId=next.id
+        toast(`Observed unit lost — switching to ${BASES[next.team].name}`)
+      }else{
+        spectateId=null
+      }
+    }
 
     enterBattleView()
     syncModeVisibility()
@@ -533,10 +614,14 @@ function updateHUD(){
   const mySide=currState.sides[team]
   const myUnits=currState.units.filter(u=>u.team===team)
   const mobiles=myUnits.filter(u=>u.kind!=='gun')
+  const allMobiles=currState.units.filter(u=>u.kind!=='gun')
   const guns=myUnits.filter(u=>u.kind==='gun')
   const queuedMobile=currState.queue.filter(q=>q.kind!=='gun').length
   const queuedGuns=currState.queue.filter(q=>q.kind==='gun').length
   const sectors=currState.points.filter(p=>!p.base&&p.owner===team).length
+
+  $('map').classList.toggle('eliminated',!!mySide.out)
+  $('production').hidden=!!mySide.out
 
   // Top-left intel & TA streaming economy bar
   if($('badge').dataset.team!==String(team)){
@@ -582,7 +667,8 @@ function updateHUD(){
   const incomingWarn=currState.effects.find(e=>e.type==='warning'&&e.team!==team)
   goalEl.classList.remove('danger')
   if(mySide.out){
-    goalEl.textContent=`Eliminated (${mySide.reason}) — watching remaining battle`
+    goalEl.classList.add('danger')
+    goalEl.textContent=`DEFEATED (${mySide.reason}) · OBSERVER MODE — Double-click any tank or press Tab to spectate`
   }else if(myBase.progress>0&&myBase.by>=0){
     goalEl.classList.add('danger')
     goalEl.textContent=`ALERT: ${BASES[myBase.by].name} capturing your factory (${Math.round(myBase.progress*100)}%)!`
@@ -596,24 +682,55 @@ function updateHUD(){
     goalEl.textContent=`${foes} enemy ${foes===1?'village':'villages'} standing · Capture factories or destroy all tanks`
   }
 
-  // Selection panel
-  const selUnits=mobiles.filter(u=>selected.has(u.id))
-  if(selUnits.length===0){
-    $('selectionTitle').textContent='No vehicles selected'
-    $('unitInfo').textContent=mobiles.length?`${mobiles.length} ready`:'None active'
-  }else if(selUnits.length===1){
-    const u=selUnits[0]
-    $('selectionTitle').textContent=TYPES[u.kind].name
-    $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp}${u.reload>0?` · Reload ${u.reload.toFixed(1)}s`:' · Ready'}`
+  // Selection / Observer panel
+  const pool=mySide.out?allMobiles:mobiles
+  const selUnits=pool.filter(u=>selected.has(u.id))
+  $('all').hidden=!!mySide.out
+  $('stop').hidden=!!mySide.out
+  if(mySide.out){
+    if(selUnits.length){
+      const u=selUnits[0]
+      $('selectionTitle').textContent=`${BASES[u.team].name} · ${TYPES[u.kind].name}`
+      $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp} · Observer`
+    }else{
+      $('selectionTitle').textContent='Observer mode'
+      $('unitInfo').textContent=`${allMobiles.length} active vehicles on battlefield`
+    }
+    $('drive').innerHTML='Observe <kbd>Tab</kbd>'
+    $('drive').disabled=allMobiles.length===0
   }else{
-    $('selectionTitle').textContent=`${selUnits.length} vehicles selected`
-    const counts={}
-    for(const u of selUnits)counts[u.kind]=(counts[u.kind]||0)+1
-    $('unitInfo').textContent=Object.entries(counts).map(([k,n])=>`${n} ${SHORT_NAME[k].toLowerCase()}${n>1?'s':''}`).join(' · ')
+    if(selUnits.length===0){
+      $('selectionTitle').textContent='No vehicles selected'
+      $('unitInfo').textContent=mobiles.length?`${mobiles.length} ready`:'None active'
+    }else if(selUnits.length===1){
+      const u=selUnits[0]
+      $('selectionTitle').textContent=TYPES[u.kind].name
+      $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp}${u.reload>0?` · Reload ${u.reload.toFixed(1)}s`:' · Ready'}`
+    }else{
+      $('selectionTitle').textContent=`${selUnits.length} vehicles selected`
+      const counts={}
+      for(const u of selUnits)counts[u.kind]=(counts[u.kind]||0)+1
+      $('unitInfo').textContent=Object.entries(counts).map(([k,n])=>`${n} ${SHORT_NAME[k].toLowerCase()}${n>1?'s':''}`).join(' · ')
+    }
+    $('drive').innerHTML='Drive <kbd>Tab</kbd>'
+    $('all').disabled=mobiles.length===0
+    $('stop').disabled=selUnits.length===0
+    $('drive').disabled=mobiles.length===0
   }
-  $('all').disabled=mySide.out||mobiles.length===0
-  $('stop').disabled=mySide.out||selUnits.length===0
-  $('drive').disabled=mySide.out||mobiles.length===0
+
+  // Production point selector & rally button
+  const ownedPts=currState.points.map((p,i)=>({p,i})).filter(({p})=>p.owner===team)
+  const spIdx=currState.spawnPoint??team
+  const spKey=ownedPts.map(o=>o.i).join(',')
+  const selEl=$('spawnSelect')
+  if(selEl.dataset.key!==spKey){
+    selEl.dataset.key=spKey
+    selEl.innerHTML=ownedPts.map(({p,i})=>`<option value="${i}">${p.name}${p.base?' (Factory)':' (Point)'}</option>`).join('')
+  }
+  if(selEl.value!==String(spIdx)&&ownedPts.some(o=>o.i===spIdx))selEl.value=String(spIdx)
+  const hasRally=!!currState.rallies?.[spIdx]
+  $('setRally').classList.toggle('gold',placeMode==='rally')
+  $('setRally').innerHTML=`${icon('flag')}${placeMode==='rally'?'Click map':(hasRally?'Move rally':'Rally')}`
 
   // Production panel (TA streaming: queue anytime within unit/queue caps)
   $('count').textContent=`${mobiles.length+queuedMobile}/${LIMIT} units · ${guns.length+queuedGuns}/${GUN_LIMIT} guns · ${activeLines}/${cap} lines`
@@ -655,23 +772,33 @@ function updateHUD(){
   }
 
   // Bottom contextual hint
-  $('hint').textContent=placeMode==='gun'
-    ?'Click inside a green build zone to place Gun bunker · Right-click or Esc to cancel'
-    :placeMode==='barrage'
-      ?'Click anywhere on the map to call artillery barrage · Right-click or Esc to cancel'
-      :selUnits.length>0
-        ?'Right-click to move or attack · H to hold · Tab to drive · Double-click a tank to take the wheel'
-        :'Click or drag to select tanks · A for all · Scroll to zoom · Middle-drag or Space-drag to pan'
+  $('hint').textContent=mySide.out
+    ?'Defeated · Click or double-click any tank, or press Tab to observe remaining armies (read-only)'
+    :placeMode==='gun'
+      ?'Click inside a green build zone to place Gun bunker · Right-click or Esc to cancel'
+      :placeMode==='barrage'
+        ?'Click anywhere on the map to call artillery barrage · Right-click or Esc to cancel'
+        :placeMode==='rally'
+          ?'Click anywhere on the map to set the rally station for this spawn point · Right-click or Esc to cancel'
+          :selUnits.length>0
+            ?'Right-click to move or attack · H to hold · Tab to drive · Double-click a tank to take the wheel'
+            :'Click a controlled point to produce there · R or right-click to set rally · Click/drag tanks · A for all'
 
-  // Driver HUD
-  if(currState.driving!=null){
-    const u=currState.units.find(v=>v.id===currState.driving)
+  // Driver / Observer 3D HUD
+  const active3D=currState.driving??(mySide.out?spectateId:null)
+  if(active3D!=null){
+    const u=currState.units.find(v=>v.id===active3D)
+    const observing=currState.driving==null&&spectateId!=null
     if(u){
       const kmh=Math.round(Math.abs(u.speed)*3.6)
-      $('driver').innerHTML=`${shield(team)}<div><h2>${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h · ${u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready'}</small></div>`
-      const retSmall=$('reticle').querySelector('small')
-      retSmall.textContent=u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY')
-      $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
+      $('driver').innerHTML=observing
+        ?`${shield(u.team)}<div><h2>OBSERVER · ${BASES[u.team].name} ${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h · Read-only</small></div>`
+        :`${shield(team)}<div><h2>${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h · ${u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready'}</small></div>`
+      if(!observing){
+        const retSmall=$('reticle').querySelector('small')
+        retSmall.textContent=u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY')
+        $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
+      }
     }
   }
 }
@@ -845,11 +972,44 @@ function sendDriveInput(force=false){
   const turn=(keys.has('KeyA')||keys.has('ArrowLeft')?1:0)-(keys.has('KeyD')||keys.has('ArrowRight')?1:0)
   const fire=fireQueued||mouseDownWorld||keys.has('Space')
   fireQueued=false
-  send({type:'input',aim:aimYaw,turn,throttle,fire})
+  send({type:'input',aim:aimYaw,pitch,turn,throttle,fire})
+}
+
+function startSpectate(id){
+  if(!currState||!seat||!currState.sides[seat.team]?.out)return
+  const mobiles=currState.units.filter(u=>u.kind!=='gun')
+  if(!mobiles.length)return
+  const chosen=id!=null?mobiles.find(u=>u.id===id)
+    :(mobiles.find(u=>selected.has(u.id))||mobiles[0])
+  if(!chosen)return
+  spectateId=chosen.id
+  ensureDrive().catch(()=>{})
+  syncModeVisibility()
+  updateHUD()
+}
+
+function nextSpectate(){
+  if(!currState||!seat||!currState.sides[seat.team]?.out)return
+  const mobiles=currState.units.filter(u=>u.kind!=='gun')
+  if(!mobiles.length)return
+  const idx=mobiles.findIndex(u=>u.id===spectateId)
+  const next=mobiles[(idx+1)%mobiles.length]
+  spectateId=next.id
+  syncModeVisibility()
+  updateHUD()
+}
+
+function stopSpectate(){
+  if(spectateId!=null){
+    spectateId=null
+    syncModeVisibility()
+    updateHUD()
+  }
 }
 
 function triggerDriveUnit(id){
   if(!currState||!seat)return
+  if(currState.sides[seat.team]?.out){startSpectate(id);return}
   const targetId=id??currState.units.find(u=>u.team===seat.team&&u.kind!=='gun'&&(selected.size===0||selected.has(u.id)))?.id
   if(targetId==null)return
   placeMode=null
@@ -860,6 +1020,8 @@ function triggerDriveUnit(id){
 function exitDrive(){
   if(currState?.driving!=null){
     send({type:'drive',id:null})
+  }else if(spectateId!=null){
+    stopSpectate()
   }
 }
 
@@ -868,13 +1030,14 @@ function frame(now){
   requestAnimationFrame(frame)
   interpState=buildInterpolatedState(now)
 
-  if(screen==='battle'&&interpState&&interpState.driving!=null){
-    sendDriveInput(false)
+  const active3D=interpState?(interpState.driving??(seat&&interpState.sides[seat.team]?.out?spectateId:null)):null
+  if(screen==='battle'&&interpState&&active3D!=null){
+    if(interpState.driving!=null)sendDriveInput(false)
     if(drive){
-      const labels=drive.render(interpState,interpState.driving,aimYaw,pitch,zoomScope)
+      const labels=drive.render(interpState,active3D,aimYaw,pitch,zoomScope)
       renderDriveLabels(labels,interpState)
     }
-    map.renderRadar(radarCanvas,interpState,seat.team,interpState.driving,aimYaw)
+    map.renderRadar(radarCanvas,interpState,seat.team,active3D,aimYaw)
   }else{
     map.render({
       state:screen==='battle'?interpState:null,
@@ -1055,6 +1218,17 @@ $('stop').addEventListener('click',()=>{
 
 $('drive').addEventListener('click',()=>triggerDriveUnit(null))
 $('return').addEventListener('click',exitDrive)
+$('nextObs').addEventListener('click',nextSpectate)
+
+$('spawnSelect').addEventListener('change',e=>{
+  const pt=Number(e.target.value)
+  if(Number.isInteger(pt))send({type:'spawnPoint',point:pt})
+})
+
+$('setRally').addEventListener('click',()=>{
+  placeMode=placeMode==='rally'?null:'rally'
+  updateHUD()
+})
 
 $('builds').addEventListener('click',e=>{
   const btn=e.target.closest('[data-build]')
@@ -1066,7 +1240,7 @@ $('builds').addEventListener('click',e=>{
     updateHUD()
   }else{
     placeMode=null
-    send({type:'build',kind})
+    send({type:'build',kind,point:currState?.spawnPoint})
   }
 })
 
@@ -1090,7 +1264,7 @@ $('exit').addEventListener('click',()=>resetToHome(true))
 
 // Radar click returns to map centered on clicked location
 radarCanvas.addEventListener('click',e=>{
-  if(!currState||currState.driving==null)return
+  if(!currState||(currState.driving==null&&spectateId==null))return
   const r=radarCanvas.getBoundingClientRect()
   const wx=clamp((e.clientX-r.left)/r.width*SIZE,0,SIZE)
   const wz=clamp((e.clientY-r.top)/r.height*SIZE,0,SIZE)
@@ -1129,15 +1303,21 @@ mapCanvas.addEventListener('pointerdown',e=>{
 
   if(screen!=='battle'||!currState||!seat)return
 
-  // Right-click: cancel mode OR issue move/attack order
+  // Right-click: cancel mode, issue move/attack order, or set rally point when no units selected
   if(e.button===2){
+    if(currState.sides[seat.team]?.out)return
     if(placeMode){
       placeMode=null
       updateHUD()
       return
     }
     const ids=[...selected]
-    if(!ids.length)return
+    if(!ids.length){
+      const tx=clamp(world.x,4,SIZE-4),tz=clamp(world.z,4,SIZE-4)
+      send({type:'rally',point:currState.spawnPoint,x:Math.round(tx),z:Math.round(tz)})
+      map.addPing(tx,tz,'#7ae8d0','rally')
+      return
+    }
     const enemy=map.pickUnit(interpState||currState,sx,sy,u=>u.team!==seat.team)
     const tx=clamp(enemy?enemy.x:world.x,4,SIZE-4)
     const tz=clamp(enemy?enemy.z:world.z,4,SIZE-4)
@@ -1163,6 +1343,14 @@ mapCanvas.addEventListener('pointerdown',e=>{
       const tx=clamp(world.x,0,SIZE),tz=clamp(world.z,0,SIZE)
       send({type:'barrage',x:Math.round(tx),z:Math.round(tz)})
       map.addPing(tx,tz,'#ff7940','barrage')
+      placeMode=null
+      updateHUD()
+      return
+    }
+    if(placeMode==='rally'){
+      const tx=clamp(world.x,4,SIZE-4),tz=clamp(world.z,4,SIZE-4)
+      send({type:'rally',point:currState.spawnPoint,x:Math.round(tx),z:Math.round(tz)})
+      map.addPing(tx,tz,'#7ae8d0','rally')
       placeMode=null
       updateHUD()
       return
@@ -1201,25 +1389,36 @@ mapCanvas.addEventListener('pointerup',e=>{
   const sx=e.clientX-r.left,sy=e.clientY-r.top
   if(dragKind==='box'&&dragStart&&screen==='battle'&&seat){
     const state=interpState||currState
+    const myOut=!!state.sides[seat.team]?.out
     if(map.marquee){
-      const ids=map.unitsInBox(state,seat.team,map.marquee.x0,map.marquee.y0,map.marquee.x1,map.marquee.y1)
-      if(dragStart.shift){
-        for(const id of ids)selected.add(id)
-      }else{
-        selected=new Set(ids)
+      if(!myOut){
+        const ids=map.unitsInBox(state,seat.team,map.marquee.x0,map.marquee.y0,map.marquee.x1,map.marquee.y1)
+        if(dragStart.shift){
+          for(const id of ids)selected.add(id)
+        }else{
+          selected=new Set(ids)
+        }
       }
       map.marquee=null
     }else{
-      const hit=map.pickUnit(state,sx,sy,u=>u.team===seat.team&&u.kind!=='gun')
+      const hit=map.pickUnit(state,sx,sy,u=>(myOut||u.team===seat.team)&&u.kind!=='gun')
       if(hit){
-        if(dragStart.shift){
+        if(dragStart.shift&&!myOut){
           if(selected.has(hit.id))selected.delete(hit.id)
           else selected.add(hit.id)
         }else{
           selected=new Set([hit.id])
         }
-      }else if(!dragStart.shift){
-        selected.clear()
+      }else{
+        // Clicking an owned map point selects it as the active production spawn point
+        const ptIdx=!myOut?map.pickPoint(state,sx,sy,p=>p.owner===seat.team):-1
+        if(ptIdx>=0){
+          send({type:'spawnPoint',point:ptIdx})
+          selected.clear()
+          toast(`Producing from ${state.points[ptIdx].name}`,1800)
+        }else if(!dragStart.shift){
+          selected.clear()
+        }
       }
     }
     updateHUD()
@@ -1232,23 +1431,27 @@ mapCanvas.addEventListener('pointerup',e=>{
 mapCanvas.addEventListener('dblclick',e=>{
   if(screen!=='battle'||!currState||!seat||placeMode)return
   const r=mapCanvas.getBoundingClientRect()
-  const hit=map.pickUnit(interpState||currState,e.clientX-r.left,e.clientY-r.top,u=>u.team===seat.team&&u.kind!=='gun')
+  const myOut=!!currState.sides[seat.team]?.out
+  const hit=map.pickUnit(interpState||currState,e.clientX-r.left,e.clientY-r.top,u=>(myOut||u.team===seat.team)&&u.kind!=='gun')
   if(hit){
     selected=new Set([hit.id])
     triggerDriveUnit(hit.id)
   }
 })
 
-// 3D world canvas mouse aiming & firing
+// 3D world canvas mouse aiming (driving) or free orbit (observer)
 let lastPointer=null
 worldCanvas.addEventListener('contextmenu',e=>e.preventDefault())
 worldCanvas.addEventListener('pointerdown',e=>{
   sfx.unlock()
-  if(currState?.driving==null)return
+  const observing=currState?.driving==null&&spectateId!=null
+  if(currState?.driving==null&&!observing)return
   if(e.button===0){
-    mouseDownWorld=true
-    fireQueued=true
-    sendDriveInput(true)
+    if(!observing){
+      mouseDownWorld=true
+      fireQueued=true
+      sendDriveInput(true)
+    }
     if(document.pointerLockElement!==worldCanvas&&worldCanvas.requestPointerLock){
       try{worldCanvas.requestPointerLock()}catch{}
     }
@@ -1261,7 +1464,7 @@ window.addEventListener('pointerup',e=>{
   if(e.button===0)mouseDownWorld=false
 })
 window.addEventListener('mousemove',e=>{
-  if(!currState||currState.driving==null)return
+  if(!currState||(currState.driving==null&&spectateId==null))return
   const sens=zoomScope?0.0012:0.0028
   if(document.pointerLockElement===worldCanvas){
     aimYaw=delta(aimYaw-e.movementX*sens)
@@ -1293,10 +1496,28 @@ window.addEventListener('keydown',e=>{
   }
 
   if(screen==='battle'&&currState&&seat){
+    const myOut=!!currState.sides[seat.team]?.out
     if(e.code==='Tab'){
       e.preventDefault()
-      if(currState.driving!=null)exitDrive()
+      if(currState.driving!=null||spectateId!=null)exitDrive()
       else triggerDriveUnit(null)
+      return
+    }
+    if(spectateId!=null&&currState.driving==null){
+      if(e.code==='KeyN'||e.code==='ArrowRight'||e.code==='Space'){
+        e.preventDefault()
+        nextSpectate()
+        return
+      }
+      if(e.code==='ShiftLeft'||e.code==='ShiftRight'){
+        zoomScope=true
+        updateHUD()
+        return
+      }
+      if(e.code==='Escape'){
+        stopSpectate()
+        return
+      }
       return
     }
     if(currState.driving!=null){
@@ -1332,6 +1553,16 @@ window.addEventListener('keydown',e=>{
       updateHUD()
       return
     }
+    if(e.code==='KeyI'){
+      openInfoModal()
+      return
+    }
+    if(myOut)return
+    if(e.code==='KeyR'){
+      placeMode=placeMode==='rally'?null:'rally'
+      updateHUD()
+      return
+    }
     if(e.code==='KeyA'){
       selected=new Set(currState.units.filter(u=>u.team===seat.team&&u.kind!=='gun').map(u=>u.id))
       updateHUD()
@@ -1339,10 +1570,6 @@ window.addEventListener('keydown',e=>{
     }
     if(e.code==='KeyH'&&selected.size){
       send({type:'stop',ids:[...selected]})
-      return
-    }
-    if(e.code==='KeyI'){
-      openInfoModal()
       return
     }
     if(e.code==='KeyB'&&seat.team===1&&!currState.sides[1].out&&currState.barrage<=0){

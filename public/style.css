@@ -7,7 +7,8 @@ canvas{display:block}
 #map,#world{position:absolute;inset:0;width:100%;height:100%;touch-action:none;outline:none}
 #command,#wheel{position:absolute;inset:0;pointer-events:none}
 #command .hud,#command button,#wheel .hud,#wheel button,#radar{pointer-events:auto}
-#map{background:#a4a475}
+#map{background:#a4a475;transition:filter .45s ease}
+#map.eliminated{filter:grayscale(.94) brightness(.8) contrast(.96)}
 #world{cursor:crosshair}
 button,input{color:inherit;font:inherit;border:1px solid var(--line);border-radius:4px;outline-offset:3px}
 button{background:#ffffff05;display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:0 16px;cursor:pointer;min-height:44px;font-weight:600;transition:background .16s,border-color .16s,box-shadow .16s,transform .15s}
@@ -105,9 +106,15 @@ kbd{font:600 12px Barlow;border-radius:3px;background:#d3d9bb20;padding:2px 5px;
 #selectionTitle{font:600 22px Condensed}
 #actions,#builds,#queue{display:flex;gap:7px}
 #actions button{min-height:37px;font-size:14px;flex:1;padding:0 12px;white-space:nowrap}
-#production{right:var(--edge);width:360px}
+#production{right:var(--edge);width:368px}
 #factoryTitle{color:var(--gold);justify-content:space-between;font-size:11px}
 #count{letter-spacing:.4px;text-transform:none;color:#d2d6c6;font-size:12.5px}
+#spawnBar{display:flex;align-items:center;gap:7px;font-size:12.5px}
+#spawnBar label{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:1px;font-weight:700}
+#spawnSelect{flex:1;min-width:0;background:#0d1714;color:var(--cream);border:1px solid var(--line);border-radius:4px;padding:5px 8px;font:600 13px Barlow,sans-serif;min-height:32px;cursor:pointer}
+#spawnSelect:focus-visible{outline:2px solid var(--gold)}
+#setRally{min-height:32px;padding:0 10px;font-size:12.5px;gap:5px}
+#setRally .icon{width:14px;height:14px}
 #builds button{position:relative;flex:1;min-width:0;min-height:70px;font-size:12px;gap:1px;display:flex;flex-direction:column;padding:4px 3px}
 #builds button b{font-size:12.5px;color:var(--gold)}
 #builds button small{font-size:10.5px;color:#b8bfa9;font-weight:500}
@@ -127,6 +134,8 @@ kbd{font:600 12px Barlow;border-radius:3px;background:#d3d9bb20;padding:2px 5px;
 #hint{width:max-content;max-width:calc(100vw - 770px);font-size:14px;bottom:var(--edge);color:#f5e8c9;padding:9px 13px}
 #driver{left:var(--edge);bottom:var(--edge)}
 #return{right:var(--edge);bottom:var(--edge);position:absolute}
+#nextObs{right:calc(var(--edge) + 148px);bottom:var(--edge);position:absolute}
+#wheel.observer #reticle{display:none}
 #driveHelp{left:50%;bottom:var(--edge);transform:translateX(-50%);white-space:nowrap;font-size:14px}
 #labels,#reticle{pointer-events:none;position:absolute}
 #labels{inset:0;overflow:hidden}

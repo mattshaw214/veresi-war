@@ -473,3 +473,75 @@ export function vehicleModel(kind,color,detail) {
   barrel(barrelParts,armor,team,heavy,kind==='scout')
   return [body.geometry(),head.geometry(),barrelParts.geometry()]
 }
+
+// Bombed-out rubble mound replacing destroyed buildings in 3D
+export function rubbleModel(large=false) {
+  const m=new Model(), rnd=randomSequence(large?919:613)
+  const s=large?1.48:1
+  const plaster=0xd4c7ad, soot=0x35312c, stone=0x6f685c, tile=0x964b35, wood=0x4f3829
+  // Charred foundation slab
+  m.box(soot,0,.12,0,9.4*s,.42,9.8*s)
+  // Broken corner wall stubs
+  m.box(plaster,-4.1*s,.85,-3.6*s,.55*s,1.9,2.8*s,0,0,.08)
+  m.box(plaster,-2.9*s,.65,-4.6*s,2.6*s,1.5,.55*s,-.06,0,0)
+  m.box(stone,3.9*s,.62,3.4*s,.6*s,1.45,2.5*s,0,0,-.1)
+  // Central heap of broken masonry, roof tiles and splintered beams
+  for(let i=0;i<(large?26:18);i++){
+    const a=rnd()*tau, r=rnd()*4.2*s
+    const x=Math.cos(a)*r, z=Math.sin(a)*r
+    const h=.35+(1-r/(4.6*s))*1.15*rnd()
+    const w=(.9+rnd()*1.6)*s*.85, d=(.8+rnd()*1.5)*s*.85
+    const col=i%4===0?tile:i%3===0?plaster:i%2===0?stone:soot
+    m.box(col,x,h*.5,z,w,h,d,(rnd()-.5)*.45,rnd()*tau,(rnd()-.5)*.45)
+  }
+  for(let i=0;i<(large?8:5);i++){
+    const x=(rnd()-.5)*6*s, z=(rnd()-.5)*6*s
+    m.box(wood,x,.95+rnd()*.5,z,.24,.22,(3.2+rnd()*2.2)*s,(rnd()-.5)*.5,rnd()*tau,(rnd()-.5)*.6)
+  }
+  return m.geometry()
+}
+
+// Sculpted 3D shell crater bowl + raised dirt rim (unit radius, unit depth)
+export function craterModel() {
+  const segs=22
+  const rings=[
+    {r:0,    y:0.05, col:0x1b1713},
+    {r:0.58, y:0.09, col:0x342a21},
+    {r:0.98, y:0.34, col:0x5f4d37},
+    {r:1.40, y:0.02, col:0x766e4e}
+  ]
+  const pts=[], cols=[]
+  const pushVert=(x,y,z,c)=>{pts.push(x,y,z);cols.push(c.r,c.g,c.b)}
+  const rnd=randomSequence(409)
+  const jitter=Array.from({length:segs},()=>0.9+rnd()*0.22)
+  const ringPt=(ri,si)=>{
+    const a=(si%segs)*tau/segs
+    const j=ri===0?1:jitter[si%segs]
+    const r=rings[ri].r*j
+    const y=rings[ri].y*(ri===2?j:1)
+    return [Math.cos(a)*r,y,Math.sin(a)*r,pigment(rings[ri].col)]
+  }
+  for(let ri=0;ri<rings.length-1;ri++){
+    for(let si=0;si<segs;si++){
+      const a=ringPt(ri,si), b=ringPt(ri,si+1), c=ringPt(ri+1,si+1), d=ringPt(ri+1,si)
+      if(ri===0){
+        pushVert(a[0],a[1],a[2],a[3]);pushVert(c[0],c[1],c[2],c[3]);pushVert(d[0],d[1],d[2],d[3])
+      }else{
+        pushVert(a[0],a[1],a[2],a[3]);pushVert(b[0],b[1],b[2],b[3]);pushVert(c[0],c[1],c[2],c[3])
+        pushVert(a[0],a[1],a[2],a[3]);pushVert(c[0],c[1],c[2],c[3]);pushVert(d[0],d[1],d[2],d[3])
+      }
+    }
+  }
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(pts,3))
+  g.setAttribute('color',new T.Float32BufferAttribute(cols,3))
+  g.computeVertexNormals()
+  return g
+}
+
+// Irregular masonry/dirt chunk for flying debris particles
+export function debrisModel() {
+  const m=new Model()
+  m.box(0xffffff,0,0,0,1.0,0.62,0.84,0.2,0.4,0.15)
+  return m.geometry()
+}

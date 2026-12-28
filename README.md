@@ -49,9 +49,10 @@ Requires **Node.js 22+**.
 - **H:** Hold position
 - **Scroll wheel:** Zoom toward cursor
 - **Middle-drag** or **Space + left-drag:** Pan map
+- **R** or right-click with no units selected: Set a rally station for the active production point; left-click any controlled map point (or use the **From** menu) to produce units directly from that point
 - **I** or click the **supply bar / Logistics**: Open tabbed Logistics & Intel pages (live economy breakdown, unit specs, map & points)
 - **B:** Target artillery barrage (Erdőkertes)
-- **Tab** or **Double-click a tank:** Take direct third-person control
+- **Tab** or **Double-click a tank:** Take direct third-person control (or, if eliminated, enter read-only **Observer Mode** on any remaining army's tank; press **N** to cycle tanks)
 
 ### Third-person tank view
 - **W / A / S / D** (or arrow keys): Drive and turn hull

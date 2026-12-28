@@ -1,4 +1,4 @@
-import {BASES,POINTS,SIZE,clamp,distance,height,lineOfSight,walkable,roadAt} from './public/world.js'
+import {BASES,POINTS,SIZE,terrain,clamp,distance,height,lineOfSight,walkable,roadAt,houseIndexAt,housesNear} from './public/world.js'
 import {TYPES,ECON,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN} from './public/rules.js'
 import {pathTo,dry} from './navigation.mjs'
 
@@ -20,13 +20,18 @@ export class Game{
     this.time=0
     this.winner=null
     this.uid=0
+    this.cid=0
     this.seed=seed>>>0
     this.points=POINTS.map((p,i)=>({...p,owner:i<3?i:-1,by:-1,progress:0}))
     this.units=[]
     this.effects=[]
+    this.ruined=new Set()
+    this.houseDamage=new Map()
+    this.craters=[]
     this.sides=BASES.map((p,i)=>({
       team:i,bot:bots.includes(i),cash:ECON.startReserves,storage:ECON.baseStorage,
       income:ECON.baseIncome[i],demand:0,drain:0,efficiency:1,capacity:ECON.baseCapacity[i],
+      spawnPoint:i,rallies:POINTS.map(()=>null),
       queue:[],out:false,driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:''
     }))
     for(const [team,p] of BASES.entries()){
@@ -50,8 +55,66 @@ export class Game{
   }
   sees(team,u){
     if(u.team===team||this.sides[team].out||this.winner!==null)return true
-    if(this.points.some(p=>p.owner===team&&inRange(p,u,p.base?860:470)&&lineOfSight(p,u,20)))return true
-    return this.units.some(v=>v.team===team&&v.hp>0&&inRange(v,u,spotting(v))&&lineOfSight(v,u,team===2?12:4))
+    if(this.points.some(p=>p.owner===team&&inRange(p,u,p.base?860:470)&&lineOfSight(p,u,20,this.ruined)))return true
+    return this.units.some(v=>v.team===team&&v.hp>0&&inRange(v,u,spotting(v))&&lineOfSight(v,u,team===2?12:4,this.ruined))
+  }
+  addCrater(x,z,r,depth){
+    const cx=Math.round(clamp(x,8,SIZE-8)),cz=Math.round(clamp(z,8,SIZE-8))
+    // Avoid stacking duplicate craters on the exact same pixel
+    const existing=this.craters.find(c=>(c.x-cx)**2+(c.z-cz)**2<4)
+    if(existing){
+      existing.r=Math.min(18,Math.max(existing.r,r)+1.2)
+      existing.depth=Math.min(3.2,Math.max(existing.depth,depth)+0.35)
+      return existing
+    }
+    const c={id:++this.cid,x:cx,z:cz,r:round(r),depth:round(depth)}
+    this.craters.push(c)
+    if(this.craters.length>120)this.craters.shift()
+    return c
+  }
+  damageHouse(idx,dmg,team){
+    if(idx<0||this.ruined.has(idx))return false
+    const [hx,hz,,kind=0]=terrain.houses[idx]
+    const maxHp=kind>=6?55:24
+    const next=(this.houseDamage.get(idx)||0)+dmg
+    this.houseDamage.set(idx,next)
+    if(next>=maxHp){
+      this.ruined.add(idx)
+      this.houseDamage.delete(idx)
+      this.addEffect('collapse',team,hx,hz)
+      this.addCrater(hx,hz,kind>=6?10:7.5,kind>=6?1.4:1.05)
+      return true
+    }
+    return false
+  }
+  blastArea(team,x,z,radius,dmg,craterR,craterDepth){
+    this.addCrater(x,z,craterR,craterDepth)
+    for(const idx of housesNear(x,z,radius,this.ruined)){
+      const [hx,hz]=terrain.houses[idx]
+      const falloff=1-Math.min(1,Math.hypot(hx-x,hz-z)/radius)*0.5
+      this.damageHouse(idx,dmg*falloff,team)
+    }
+  }
+  traceManualShot(u,pitch){
+    const spec=TYPES[u.kind],maxD=spec.range
+    const fx=Math.sin(u.turret),fz=Math.cos(u.turret)
+    // Ray origin near gun barrel height; pitch = -0.08 looks slightly down
+    const y0=height(u.x,u.z)+2.35
+    const tanP=Math.tan(clamp(pitch??-0.04,-0.45,0.28))
+    const step=4
+    for(let d=10;d<=maxD;d+=step){
+      const x=u.x+fx*d,z=u.z+fz*d
+      if(x<4||z<4||x>SIZE-4||z>SIZE-4)return {x:clamp(x,4,SIZE-4),z:clamp(z,4,SIZE-4),kind:'ground',dist:d}
+      const rayY=y0+tanP*d-0.00018*d*d
+      const hIdx=houseIndexAt(x,z,this.ruined,1.5)
+      if(hIdx>=0){
+        const [,,,kind=0]=terrain.houses[hIdx]
+        const roofY=height(x,z)+(kind===8?16:kind>=6?10.5:7.5)
+        if(rayY<=roofY)return {x,z,kind:'house',houseIdx:hIdx,dist:d}
+      }
+      if(rayY<=height(x,z))return {x,z,kind:'ground',dist:d}
+    }
+    return {x:clamp(u.x+fx*maxD,4,SIZE-4),z:clamp(u.z+fz*maxD,4,SIZE-4),kind:'ground',dist:maxD}
   }
   command(team,m){
     const side=this.sides[team]
@@ -62,11 +125,28 @@ export class Game{
       const t=TYPES[m.kind],fixed=m.kind==='gun'
       if(ours.concat(side.queue).filter(u=>mobile(u)!==fixed).length>=(fixed?GUN_LIMIT:LIMIT))return false
       if(fixed){
-        if(!validPoint(m)||!walkable(m.x,m.z)||!this.points.some(p=>p.owner===team&&inRange(p,m,BUILD_RADIUS)))return false
+        if(!validPoint(m)||!walkable(m.x,m.z,this.ruined)||!this.points.some(p=>p.owner===team&&inRange(p,m,BUILD_RADIUS)))return false
         if(ours.concat(side.queue).some(g=>g.kind==='gun'&&inRange(m,g,42)))return false
       }
-      side.queue.push({kind:m.kind,spent:0,cost:t.cost,drain:t.drain,left:t.seconds,...(fixed?{x:m.x,z:m.z}:{})})
+      const reqPt=Number.isInteger(m.point)&&this.points[m.point]?.owner===team?m.point
+        :(this.points[side.spawnPoint]?.owner===team?side.spawnPoint:team)
+      side.queue.push({kind:m.kind,spent:0,cost:t.cost,drain:t.drain,left:t.seconds,...(fixed?{x:m.x,z:m.z}:{point:reqPt})})
       this.refreshEconomy(side)
+      return true
+    }
+    if(m.type==='spawnPoint'){
+      if(!Number.isInteger(m.point)||this.points[m.point]?.owner!==team)return false
+      side.spawnPoint=m.point
+      return true
+    }
+    if(m.type==='rally'){
+      const ptIdx=Number.isInteger(m.point)?m.point:side.spawnPoint
+      if(!Number.isInteger(ptIdx)||this.points[ptIdx]?.owner!==team)return false
+      if(m.x===null||m.z===null){side.rallies[ptIdx]=null;return true}
+      if(!validPoint(m))return false
+      const dest=dry(m.x,m.z)
+      if(!dest)return false
+      side.rallies[ptIdx]={x:round(dest.x),z:round(dest.z)}
       return true
     }
     if(m.type==='cancel'){
@@ -104,7 +184,8 @@ export class Game{
     }
     if(m.type==='input'){
       if(side.driving==null||![m.aim,m.turn,m.throttle].every(Number.isFinite))return false
-      side.input={at:this.time,aim:delta(m.aim),turn:clamp(m.turn,-1,1),throttle:clamp(m.throttle,-1,1),fire:m.fire===true}
+      const pitch=Number.isFinite(m.pitch)?clamp(m.pitch,-0.55,0.35):-0.04
+      side.input={at:this.time,aim:delta(m.aim),pitch,turn:clamp(m.turn,-1,1),throttle:clamp(m.throttle,-1,1),fire:m.fire===true}
       return true
     }
     if(m.type==='barrage'){
@@ -169,24 +250,52 @@ export class Game{
         if(job.kind==='gun'){
           this.spawn(team,job.kind,job.x,job.z)
         }else{
-          const p=BASES[team],a=this.uid*2.4
-          this.spawn(team,job.kind,p.x+Math.sin(a)*83,p.z+Math.cos(a)*83)
+          const ptIdx=Number.isInteger(job.point)&&this.points[job.point]?.owner===team?job.point:team
+          const p=this.points[ptIdx]||BASES[team],a=this.uid*2.4
+          const radius=p.base?83:64
+          const u=this.spawn(team,job.kind,p.x+Math.sin(a)*radius,p.z+Math.cos(a)*radius)
+          const rally=side.rallies[ptIdx]
+          if(rally){
+            const path=pathTo(u,rally)
+            if(path.length){u.goal=path.at(-1);u.path=path}
+          }
         }
       }
       this.refreshEconomy(side)
     }
   }
-  fire(u,enemy){
+  fire(u,enemy,impact=null){
     const spec=TYPES[u.kind],dist=spec.range
-    const x=enemy?.x??clamp(u.x+Math.sin(u.turret)*dist,0,SIZE)
-    const z=enemy?.z??clamp(u.z+Math.cos(u.turret)*dist,0,SIZE)
+    const x=enemy?.x??impact?.x??clamp(u.x+Math.sin(u.turret)*dist,0,SIZE)
+    const z=enemy?.z??impact?.z??clamp(u.z+Math.cos(u.turret)*dist,0,SIZE)
     this.addEffect('shot',u.team,u.x,u.z,x,z)
     u.reload=spec.reload
-    if(!enemy){this.addEffect('hit',u.team,x,z);return}
+    const craterR=u.kind==='heavy'?9:u.kind==='scout'?4.8:6.8
+    const craterD=u.kind==='heavy'?1.7:u.kind==='scout'?0.75:1.25
+    if(!enemy){
+      const isHeavy=u.kind==='heavy'
+      this.addEffect(isHeavy?'boom':'hit',u.team,x,z)
+      if(impact?.kind==='house'&&impact.houseIdx>=0){
+        this.damageHouse(impact.houseIdx,spec.damage,u.team)
+      }
+      if(impact){
+        this.blastArea(u.team,x,z,u.kind==='heavy'?18:12,spec.damage*0.85,craterR,craterD)
+        // Small splash damage if an enemy is hugging the blasted wall/ground
+        for(const v of this.units){
+          if(v.team===u.team||v.hp<=0)continue
+          const d=distance(v,{x,z})
+          if(d<14)v.hp-=Math.round(spec.damage*0.45*(1-d/14))
+        }
+      }
+      return
+    }
     const flank=Math.cos(enemy.yaw-bearing(enemy,u))
     const damage=Math.round(spec.damage*(enemy.kind==='gun'?1:flank<-.45?1.32:flank<.45?1.13:1))
     enemy.hp-=damage
-    this.addEffect('hit',u.team,x,z)
+    this.addEffect(u.kind==='heavy'?'boom':'hit',u.team,x,z)
+    if(u.kind==='heavy'||enemy.hp<=0){
+      this.addCrater(x,z,craterR,craterD)
+    }
   }
   steer(u,dt){
     const side=this.sides[u.team],t=TYPES[u.kind]
@@ -201,22 +310,23 @@ export class Game{
       const speed=t.speed*boost*input.throttle*(input.throttle<0?.65:1)
       u.speed+=clamp(speed-u.speed,-28*dt,22*dt)
       const x=u.x+Math.sin(u.yaw)*u.speed*dt,z=u.z+Math.cos(u.yaw)*u.speed*dt
-      if(walkable(x,z)){u.x=x;u.z=z}
-      else if(walkable(x,u.z))u.x=x
-      else if(walkable(u.x,z))u.z=z
+      if(walkable(x,z,this.ruined)){u.x=x;u.z=z}
+      else if(walkable(x,u.z,this.ruined))u.x=x
+      else if(walkable(u.x,z,this.ruined))u.z=z
       else u.speed=0
       if(Math.abs(speed)>0){u.path=[];u.focus=null;u.goal=null}
       if(input.fire&&!u.reload){
         let best=null,score=Infinity
+        const impact=this.traceManualShot(u,input.pitch)
         for(const v of this.units){
           if(v.team===u.team||v.hp<=0)continue
           const d=distance(u,v)
-          if(d>t.range)continue
+          if(d>t.range||d>impact.dist+16)continue
           const error=Math.abs(delta(bearing(u,v)-u.turret))
-          if(error>Math.atan2(5,d)+.022||!lineOfSight(u,v))continue
+          if(error>Math.atan2(5,d)+.022||!lineOfSight(u,v,0,this.ruined))continue
           if(error+d*.00002<score){score=error+d*.00002;best=v}
         }
-        this.fire(u,best)
+        this.fire(u,best,best?null:impact)
       }
       return
     }
@@ -224,7 +334,7 @@ export class Game{
     for(const v of this.units){
       if(v.team===u.team||v.hp<=0||!inRange(u,v,t.range))continue
       const d=distance(u,v)
-      if((d<near||v.id===u.focus)&&lineOfSight(u,v)){
+      if((d<near||v.id===u.focus)&&lineOfSight(u,v,0,this.ruined)){
         near=d;enemy=v
         if(v.id===u.focus)break
       }
@@ -261,6 +371,11 @@ export class Game{
         if(p.by!==team){p.by=team;p.progress=0}
         p.progress+=dt/(p.base?18:7)
         if(p.progress>=1){
+          const prevOwner=p.owner
+          if(prevOwner>=0&&prevOwner!==team){
+            this.sides[prevOwner].rallies[i]=null
+            if(this.sides[prevOwner].spawnPoint===i)this.sides[prevOwner].spawnPoint=prevOwner
+          }
           if(p.base&&p.owner===i)this.eliminate(i,'Factory captured')
           p.owner=team;p.by=-1;p.progress=0
         }
@@ -411,6 +526,13 @@ export class Game{
     }
     if(!goal)return
 
+    // Pick closest owned point to objective as forward production station when pushing
+    const ownedPts=this.points.map((p,i)=>({p,i})).filter(({p})=>p.owner===team)
+    if(ownedPts.length){
+      const bestSpawn=ownedPts.sort((a,b)=>distance(a.p,goal)-distance(b.p,goal))[0].i
+      if(s.spawnPoint!==bestSpawn)this.command(team,{type:'spawnPoint',point:bestSpawn})
+    }
+
     // 6. Rally & wave grouping: hold newly spawned units near rally point until a decisive wave forms
     const towardGoal=bearing(base,goal)
     const rally=dry(base.x+Math.sin(towardGoal)*240,base.z+Math.cos(towardGoal)*240)||base
@@ -423,7 +545,8 @@ export class Game{
     const readyAtBase=atBase.filter(u=>!guards.has(u.id))
 
     if(readyAtBase.length>=waveSize||(activeAttackers.length===0&&combat.length-guards.size>=3)||combat.length>=11){
-      const wave=combat.length>=11?combat:readyAtBase.length?readyAtBase:combat.filter(u=>!guards.has(u.id))
+      const raw=combat.length>=11?combat:readyAtBase.length?readyAtBase:combat.filter(u=>!guards.has(u.id))
+      const wave=raw.filter(u=>!inRange(goal,u,140)&&(!u.goal||distance(u.goal,goal)>160))
       if(wave.length)this.command(team,{type:'order',ids:wave.map(u=>u.id),x:goal.x,z:goal.z})
     }else if(readyAtBase.length){
       const needRally=readyAtBase.filter(u=>!inRange(rally,u,130))
@@ -442,13 +565,14 @@ export class Game{
     for(const w of this.effects){
       if(w.type==='warning'&&this.time-w.at>=3){
         w.type='boom';w.at=this.time
+        this.blastArea(w.team,w.x,w.z,AOE*0.55,80,15,2.3)
         for(const v of this.units)if(v.team!==w.team&&inRange(v,w,AOE)){
           v.hp-=Math.round(92-35*distance(v,w)/AOE)
           this.addEffect('boom',w.team,v.x,v.z)
         }
       }
     }
-    this.effects=this.effects.filter(e=>e.type==='warning'||this.time-e.at<(e.type==='shot'?.45:1.4))
+    this.effects=this.effects.filter(e=>e.type==='warning'||this.time-e.at<(e.type==='shot'?.5:e.type==='collapse'?2.4:1.6))
     for(const u of this.units)if(u.hp>0)this.steer(u,dt)
     this.units=this.units.filter(u=>{
       if(u.hp>0)return true
@@ -469,15 +593,17 @@ export class Game{
     const s=this.sides[team]
     const visible=this.units.filter(u=>this.sees(team,u))
     const effects=this.effects.filter(e=>e.team===team||e.type==='warning'||s.out||
-      visible.some(v=>inRange(v,e,150)||inRange(v,{x:e.tx,z:e.tz},150)))
+      visible.some(v=>inRange(v,e,e.type==='collapse'||e.type==='boom'?450:220)||inRange(v,{x:e.tx,z:e.tz},220)))
     return {time:round(this.time),winner:this.winner,points:this.points,driving:s.driving,
       supply:Math.floor(s.cash),storage:s.storage,income:round(s.income),
       demand:round(s.demand),drain:round(s.drain),efficiency:round(s.efficiency),capacity:s.capacity,
+      spawnPoint:s.spawnPoint,rallies:s.rallies,
       queue:s.queue.map((q,i)=>({
         kind:q.kind,spent:Math.round(q.spent),cost:q.cost,drain:q.drain,left:round(q.left),active:i<s.capacity,
-        ...(q.x!=null?{x:q.x,z:q.z}:{})
+        ...(q.point!=null?{point:q.point}:{}),...(q.x!=null?{x:q.x,z:q.z}:{})
       })),barrage:s.barrage,
       sides:this.sides.map(({bot,out,reason})=>({bot,out,reason})),effects,
+      ruined:[...this.ruined],craters:this.craters,
       units:visible.map(u=>({
         id:u.id,x:round(u.x),z:round(u.z),team:u.team,kind:u.kind,yaw:u.yaw,turret:u.turret,
         hp:u.hp,maxHp:u.maxHp,reload:round(u.reload),speed:round(u.speed),sight:Math.round(spotting(u)),

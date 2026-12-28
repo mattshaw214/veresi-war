@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Game,spotting} from '../game.mjs'
-import {BASES,distance,walkable} from '../public/world.js'
+import {BASES,terrain,distance,walkable,lineOfSight,surfaceHeight,height} from '../public/world.js'
 import {TYPES} from '../public/rules.js'
 import {pathTo,clear} from '../navigation.mjs'
 const play=(g,t)=>{for(let i=0;i<Math.round(t*20);i++)g.tick(.05)}
@@ -112,6 +112,58 @@ test('Total Annihilation streaming economy drains reserves, slows on stall, and 
   assert.equal(s.income,120)
   assert.equal(s.storage,1750)
   assert.equal(s.capacity,3)
+})
+test('FPS tank shots demolish buildings into passable rubble and deform terrain with craters',()=>{
+  const g=new Game()
+  const u=own(g,0)[0]
+  // Find a village house near Veresegyház
+  const hIdx=terrain.houses.findIndex(([x,z,,kind=0])=>kind<6&&Math.hypot(x-u.x,z-u.z)<420&&walkable(x-38,z))
+  assert.ok(hIdx>=0)
+  const [hx,hz]=terrain.houses[hIdx]
+  place(u,hx-38,hz)
+  const aim=Math.atan2(hx-u.x,hz-u.z)
+  u.yaw=aim;u.turret=aim
+  assert.equal(walkable(hx,hz,g.ruined),false)
+  assert.equal(lineOfSight({x:hx-38,z:hz},{x:hx+38,z:hz},0,g.ruined),false)
+  // Drive & fire directly at the house
+  assert.ok(g.command(0,{type:'drive',id:u.id}))
+  assert.ok(g.command(0,{type:'input',aim,pitch:-0.02,turn:0,throttle:0,fire:true}))
+  play(g,0.2)
+  assert.ok(g.ruined.has(hIdx),'house should be demolished by direct cannon shell')
+  assert.ok(g.effects.some(e=>e.type==='collapse'),'collapse debris effect emitted')
+  assert.ok(g.craters.length>=1,'terrain crater created')
+  assert.ok(surfaceHeight(g.craters[0].x,g.craters[0].z,g.craters)<height(g.craters[0].x,g.craters[0].z),'crater depresses surface height')
+  assert.equal(walkable(hx,hz,g.ruined),true,'ruined house becomes passable rubble')
+  assert.equal(lineOfSight({x:hx-38,z:hz},{x:hx+38,z:hz},0,g.ruined),true,'destroyed house no longer blocks LOS')
+})
+test('controlled points can spawn units with rally stations, and eliminated players are strictly read-only observers',()=>{
+  const g=new Game()
+  const sector=g.points[4] // Hegyek
+  assert.equal(g.command(0,{type:'spawnPoint',point:4}),false,'cannot select unowned sector')
+  // Capture Hegyek for Veresegyház
+  place(own(g,0)[0],sector.x,sector.z)
+  play(g,8)
+  assert.equal(sector.owner,0)
+  assert.ok(g.command(0,{type:'spawnPoint',point:4}))
+  assert.ok(g.command(0,{type:'rally',point:4,x:sector.x+320,z:sector.z-160}))
+  const beforeIds=new Set(own(g,0).map(u=>u.id))
+  assert.ok(g.command(0,{type:'build',kind:'scout',point:4}))
+  play(g,10.5)
+  const spawned=own(g,0).find(u=>!beforeIds.has(u.id))
+  assert.ok(spawned,'scout spawned from captured controlled point')
+  assert.ok(distance(spawned,sector)<160,'spawned near the controlled sector rather than home base')
+  assert.ok(spawned.goal&&distance(spawned.goal,{x:sector.x+320,z:sector.z-160})<40,'auto-routed to rally station')
+
+  // Eliminate team 0 and verify observer snapshot sees other armies but all control commands are rejected
+  for(const u of own(g,0))u.hp=0
+  play(g,0.5)
+  assert.equal(g.sides[0].out,true)
+  const obsSnap=g.snapshot(0)
+  assert.ok(obsSnap.units.some(u=>u.team===1)&&obsSnap.units.some(u=>u.team===2),'eliminated player observes all remaining armies')
+  const foe=own(g,1)[0]
+  assert.equal(g.command(0,{type:'drive',id:foe.id}),false)
+  assert.equal(g.command(0,{type:'order',ids:[foe.id],x:3000,z:3000}),false)
+  assert.equal(g.command(0,{type:'build',kind:'tank'}),false)
 })
 test('bots respect fog of war, form waves, and finish a three-way match',()=>{
   const g=new Game([0,1,2],3)

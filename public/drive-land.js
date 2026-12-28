@@ -1,10 +1,10 @@
 import * as T from '/vendor/three.module.js'
-import {BASES,SIZE,height,terrain,walkable} from './world.js'
-import {randomSequence,treeModel,houseModel,factoryModel,flagpoleModel} from './drive-models.js'
+import {BASES,SIZE,height,terrain,walkable,craterOffset} from './world.js'
+import {randomSequence,treeModel,houseModel,factoryModel,flagpoleModel,rubbleModel,craterModel} from './drive-models.js'
 
 const fogColor=0xd4ded8
 const sunDirection=new T.Vector3(-.69,.96,.53).normalize()
-const tileSize=600, segments=25
+const tileSize=600, segments=48
 const nearRadius=240
 
 function canvas(size) {
@@ -123,15 +123,19 @@ function tile(col,row,material) {
   g.rotateX(-Math.PI/2)
   g.translate(x0+dx/2,0,z0+dz/2)
   const {position,uv,normal}=g.attributes
+  const baseY=outside?null:new Float32Array(position.count)
   for(let i=0;i<position.count;i++) {
     const x=position.getX(i),z=position.getZ(i),n=slopeAt(x,z)
     const b=Math.max(-x,-z,x-SIZE,z-SIZE,0)
-    position.setY(i,height(x,z)+Math.min(b*.093,88)*(1+.36*Math.cos(x*.014)+.29*Math.sin(z*.023)))
+    const y=height(x,z)+Math.min(b*.093,88)*(1+.36*Math.cos(x*.014)+.29*Math.sin(z*.023))
+    position.setY(i,y)
+    if(baseY)baseY[i]=y
     normal.setXYZ(i,n.x,n.y,n.z)
     uv.setXY(i,x/SIZE,1-z/SIZE)
   }
   const mesh=new T.Mesh(g,material)
   mesh.receiveShadow=true
+  mesh.userData={x0,z0,dx,dz,baseY,outside}
   return mesh
 }
 
@@ -296,8 +300,8 @@ function scenery(scene,mat,trees) {
   const cellSize=300,gridN=Math.ceil(SIZE/cellSize)
   const bags=Array.from({length:kinds},()=>({total:0,cells:Array.from({length:gridN*gridN},()=>[])}))
   const rnd=randomSequence(trees?737:351)
-  for(const item of list) {
-    const [x,z,param,explicitKind]=item
+  for(let idx=0;idx<list.length;idx++) {
+    const [x,z,param,explicitKind]=list[idx]
     const kind=trees?Math.floor(rnd()*kinds):(explicitKind??Math.floor(rnd()*6))
     const size=trees?param:(kind>=6?1:.92+rnd()*.14)
     const matrix=new T.Matrix4().makeRotationY(trees?rnd()*6.28:param)
@@ -307,7 +311,7 @@ function scenery(scene,mat,trees) {
     const cz=Math.max(0,Math.min(gridN-1,Math.floor(z/cellSize)))
     const bag=bags[kind]
     bag.total++
-    bag.cells[cz*gridN+cx].push({x,z,matrix,tint:new T.Color().setRGB(.84+rnd()*.24,.87+rnd()*.21,.83+rnd()*.24)})
+    bag.cells[cz*gridN+cx].push({idx,x,z,matrix,tint:new T.Color().setRGB(.84+rnd()*.24,.87+rnd()*.21,.83+rnd()*.24)})
   }
   return bags.map((bag,kind)=>{
     const hiCap=Math.min(bag.total,trees?600:420)
@@ -315,10 +319,11 @@ function scenery(scene,mat,trees) {
     const lo=batch(scene,model(kind,false),mat,bag.total,false)
     const boundary=trees?205:(kind>=6?340:230)
     const blockR=trees?5:(kind>=6?11:7.8)
-    let lastEx=-9999,lastEz=-9999,lastUx=-9999,lastUz=-9999
-    return (unit,eye)=>{
-      if((eye.x-lastEx)**2+(eye.z-lastEz)**2<2.25&&(unit.x-lastUx)**2+(unit.z-lastUz)**2<2.25)return
-      lastEx=eye.x;lastEz=eye.z;lastUx=unit.x;lastUz=unit.z
+    let lastEx=-9999,lastEz=-9999,lastUx=-9999,lastUz=-9999,lastRuins=-1
+    return (unit,eye,ruinedSet)=>{
+      const ruinCount=trees?0:(ruinedSet?.size??0)
+      if(ruinCount===lastRuins&&(eye.x-lastEx)**2+(eye.z-lastEz)**2<2.25&&(unit.x-lastUx)**2+(unit.z-lastUz)**2<2.25)return
+      lastEx=eye.x;lastEz=eye.z;lastUx=unit.x;lastUz=unit.z;lastRuins=ruinCount
       hi.count=lo.count=0
       const span=Math.ceil(1620/cellSize)
       const cx0=Math.max(0,Math.floor(eye.x/cellSize)-span),cx1=Math.min(gridN-1,Math.floor(eye.x/cellSize)+span)
@@ -327,6 +332,7 @@ function scenery(scene,mat,trees) {
         const bucket=bag.cells[cz*gridN+cx]
         for(let i=0;i<bucket.length;i++) {
           const obj=bucket[i]
+          if(!trees&&ruinedSet?.has(obj.idx))continue
           const dx=obj.x-eye.x,dz=obj.z-eye.z,d2=dx*dx+dz*dz
           if(d2>1620**2)continue
           if(d2<24*24 && obstructs(obj,unit,eye,blockR))continue
@@ -384,6 +390,72 @@ export function landscape(scene,surface) {
     scene.add(m)
   }
   const decor=[...scenery(scene,mat,true),...scenery(scene,mat,false)]
+  // Dynamic 3D rubble piles (for demolished buildings) & sculpted shell craters
+  const rubbleSmall=batch(scene,rubbleModel(false),mat,512,true)
+  const rubbleLarge=batch(scene,rubbleModel(true),mat,128,true)
+  const craterMat=new T.MeshLambertMaterial({vertexColors:true,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2})
+  const craterMesh=batch(scene,craterModel(),craterMat,128,false)
+  craterMesh.receiveShadow=true
+  let lastRuinedKey='',lastCraterKey=''
+  const ruinedSet=new Set()
+  const tmpMat=new T.Matrix4(),tmpQuat=new T.Quaternion(),tmpPos=new T.Vector3(),tmpScale=new T.Vector3()
+  const upVec=new T.Vector3(0,1,0)
+
+  function syncDestruction(state){
+    const ruined=state.ruined||[]
+    const rKey=ruined.length+':'+(ruined.length?ruined[ruined.length-1]:0)
+    if(rKey!==lastRuinedKey){
+      lastRuinedKey=rKey
+      ruinedSet.clear()
+      rubbleSmall.count=rubbleLarge.count=0
+      for(const idx of ruined){
+        ruinedSet.add(idx)
+        const h=terrain.houses[idx]
+        if(!h)continue
+        const [x,z,angle=0,kind=0]=h
+        const target=kind>=6?rubbleLarge:rubbleSmall
+        if(target.count>=target.instanceMatrix.count)continue
+        tmpMat.makeRotationY(angle).setPosition(x,height(x,z),z)
+        target.setMatrixAt(target.count++,tmpMat)
+      }
+      for(const m of [rubbleSmall,rubbleLarge]){
+        m.visible=m.count>0
+        if(m.visible)m.instanceMatrix.needsUpdate=true
+      }
+    }
+
+    const craters=state.craters||[]
+    const cKey=craters.length+':'+(craters.length?`${craters[craters.length-1].id}:${craters[craters.length-1].r}`:'')
+    if(cKey!==lastCraterKey){
+      lastCraterKey=cKey
+      // 1. Update sculpted 3D crater bowl instances
+      craterMesh.count=0
+      for(const c of craters){
+        if(craterMesh.count>=128)break
+        const n=slopeAt(c.x,c.z)
+        tmpQuat.setFromUnitVectors(upVec,n)
+        tmpMat.compose(tmpPos.set(c.x,height(c.x,c.z)+0.06,c.z),tmpQuat,tmpScale.set(c.r,c.depth,c.r))
+        craterMesh.setMatrixAt(craterMesh.count++,tmpMat)
+      }
+      craterMesh.visible=craterMesh.count>0
+      if(craterMesh.visible)craterMesh.instanceMatrix.needsUpdate=true
+
+      // 2. Physically deform playable terrain mesh vertices for any affected tile
+      for(const t of tiles){
+        const ud=t.mesh.userData
+        if(ud.outside||!ud.baseY)continue
+        const hit=craters.some(c=>c.x+c.r*1.6>=ud.x0&&c.x-c.r*1.6<=ud.x0+ud.dx&&c.z+c.r*1.6>=ud.z0&&c.z-c.r*1.6<=ud.z0+ud.dz)
+        if(!hit&&!ud.deformed)continue
+        const pos=t.mesh.geometry.attributes.position
+        for(let i=0;i<pos.count;i++){
+          pos.setY(i,ud.baseY[i]+(hit?craterOffset(pos.getX(i),pos.getZ(i),craters):0))
+        }
+        pos.needsUpdate=true
+        t.mesh.geometry.computeVertexNormals()
+        ud.deformed=hit
+      }
+    }
+  }
   const factories=BASES.map(b=>{
     const mesh=new T.Mesh(factoryModel(b.color),mat)
     const x=b.x-34,z=b.z-32
@@ -406,11 +478,12 @@ export function landscape(scene,surface) {
       grassZ=Math.floor(z/16)
       grassPatches(grass,local,x,z)
     }
+    syncDestruction(state)
     for(const t of tiles){
       const dx=t.cx-eye.x,dz=t.cz-eye.z,lim=1650+t.rad
       t.mesh.visible=dx*dx+dz*dz<lim*lim
     }
-    for(const update of decor) update(unit,eye)
+    for(const update of decor) update(unit,eye,ruinedSet)
     for(const f of factories) {
       f.visible=f.position.distanceToSquared(eye)<1620**2&&!obstructs(f.position,unit,eye,19.5)
     }

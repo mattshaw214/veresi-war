@@ -1,7 +1,7 @@
 import * as T from '/vendor/three.module.js'
-import {BASES,height,lineOfSight,clamp} from './world.js'
+import {BASES,height,surfaceHeight,lineOfSight,clamp} from './world.js'
 import {AOE} from './rules.js'
-import {vehicleModel,shoeModel,updateTracks,steps,randomSequence} from './drive-models.js'
+import {vehicleModel,shoeModel,debrisModel,updateTracks,steps,randomSequence} from './drive-models.js'
 import {landscape} from './drive-land.js'
 
 const up=new T.Vector3(0,1,0)
@@ -9,8 +9,8 @@ const scaleFor={tank:1,scout:.805,heavy:1.168,gun:1}
 const sqDist=(a,b)=>(a.x-b.x)**2+(a.z-b.z)**2
 const nearShot=(e,u,t)=>e.type==='shot'&&e.team===u.team&&sqDist(e,u)<(6+26*Math.max(0,t-e.at))**2
 
-function groundRotation(x,z) {
-  const normal=new T.Vector3(height(x-2,z)-height(x+2,z),4,height(x,z-2)-height(x,z+2))
+function groundRotation(x,z,craters=null) {
+  const normal=new T.Vector3(surfaceHeight(x-2,z,craters)-surfaceHeight(x+2,z,craters),4,surfaceHeight(x,z-2,craters)-surfaceHeight(x,z+2,craters))
   return new T.Quaternion().setFromUnitVectors(up,normal.normalize())
 }
 
@@ -84,11 +84,57 @@ class BattleEffects {
     this.ring=new T.Mesh(new T.CylinderGeometry(AOE,AOE,6,96,1,true),
       new T.MeshBasicMaterial({side:T.DoubleSide,transparent:true,depthWrite:false,color:0xff6935}))
     scene.add(this.ring)
+    // Dynamic 3D tumbling debris chunks for blasted houses & shell craters
+    this.debris=new T.InstancedMesh(debrisModel(),new T.MeshLambertMaterial({vertexColors:true}),384)
+    this.debris.frustumCulled=false
+    this.debris.count=0
+    this.debris.castShadow=true
+    scene.add(this.debris)
+    // Ground shockwave rings for crisp visual "bang"
+    const swGeo=new T.RingGeometry(0.68,1.0,28)
+    swGeo.rotateX(-Math.PI/2)
+    this.shockwaves=new T.InstancedMesh(swGeo,new T.MeshBasicMaterial({color:0xffd996,transparent:true,opacity:0.55,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending}),32)
+    this.shockwaves.frustumCulled=false
+    this.shockwaves.count=0
+    this.shockwaves.renderOrder=4
+    scene.add(this.shockwaves)
+    // Dynamic muzzle / blast flash light
+    this.light=new T.PointLight(0xffa43c,0,85,1.5)
+    scene.add(this.light)
+    this.tmpM=new T.Matrix4()
+    this.tmpQ=new T.Quaternion()
+    this.tmpE=new T.Euler()
+    this.tmpV=new T.Vector3()
+    this.tmpS=new T.Vector3()
+    this.tmpC=new T.Color()
   }
   begin(camera) {
     this.camera=camera
-    this.smoke.mesh.count=this.flash.mesh.count=this.tracers.count=0
+    this.smoke.mesh.count=this.flash.mesh.count=this.tracers.count=this.debris.count=this.shockwaves.count=0
     this.ring.visible=false
+    this.light.intensity=0
+    this.lightScore=0
+  }
+  addLight(x,y,z,intensity,eye) {
+    const d=Math.hypot(x-eye.x,z-eye.z)
+    const score=intensity/(1+d*0.04)
+    if(score>this.lightScore){
+      this.lightScore=score
+      this.light.position.set(x,y,z)
+      this.light.intensity=intensity
+    }
+  }
+  addDebris(x,y,z,rx,ry,rz,s,color) {
+    if(this.debris.count>=384)return
+    this.tmpQ.setFromEuler(this.tmpE.set(rx,ry,rz))
+    this.tmpM.compose(this.tmpV.set(x,y,z),this.tmpQ,this.tmpS.set(s,s,s))
+    this.debris.setMatrixAt(this.debris.count,this.tmpM)
+    this.debris.setColorAt(this.debris.count++,this.tmpC.set(color))
+  }
+  addShockwave(x,y,z,radius) {
+    if(this.shockwaves.count>=32)return
+    this.tmpM.makeScale(radius,1,radius).setPosition(x,y,z)
+    this.shockwaves.setMatrixAt(this.shockwaves.count++,this.tmpM)
   }
   streak(start,end,width,color) {
     if(this.tracers.count>=512)return
@@ -123,46 +169,82 @@ class BattleEffects {
     const start=new T.Vector3(x,height(x,z)+2.42,z),end=new T.Vector3(tx,height(tx,tz)+1.4,tz)
     const delta=end.clone().sub(start)
     const dist=Math.max(1,delta.length())
-    const muzzle=start.clone().addScaledVector(delta,Math.min(1,5.86/dist))
+    const dir=delta.clone().normalize()
+    const side=new T.Vector3(-dir.z,0,dir.x)
+    const muzzle=start.clone().addScaledVector(dir,Math.min(dist,5.86))
     const face=this.camera.quaternion
-    if(t<.25) {
-      const head=Math.min((t+.03)*5.5,1),tail=Math.max(0,head-Math.min(.56,36/dist))
-      this.streak(muzzle.clone().lerp(end,tail),muzzle.clone().lerp(end,head),.092,0xffdb7d)
+    if(t<.28) {
+      const head=Math.min((t+.025)*5.8,1),tail=Math.max(0,head-Math.min(.62,48/dist))
+      this.streak(muzzle.clone().lerp(end,tail),muzzle.clone().lerp(end,head),.16,0xffe48f)
       const p=muzzle.clone().lerp(end,head)
-      this.flash.add(p.x,p.y,p.z,1.44,1.44,0xffcb58,.83,face)
+      this.flash.add(p.x,p.y,p.z,2.3,2.3,0xffcf5c,.95,face)
     }
-    if(t<.17) {
-      this.flash.add(muzzle.x,muzzle.y,muzzle.z,6.2,5.87,0xffaf3a,1.47-t*8,face)
-      this.flash.add(muzzle.x,muzzle.y,muzzle.z,2.4,2.4,0xffffd6,1.53-t*8,face)
+    if(t<.18) {
+      const k=1-t/.18
+      this.flash.add(muzzle.x,muzzle.y,muzzle.z,9.4,8.6,0xff9e2c,1.6*k,face)
+      this.flash.add(muzzle.x,muzzle.y,muzzle.z,4.2,4.2,0xffffe4,1.8*k,face)
+      // Side muzzle-brake gas jets
+      for(const s of [-1,1]){
+        const jet=muzzle.clone().addScaledVector(side,s*(1.4+t*14))
+        this.flash.add(jet.x,jet.y,jet.z,3.6,2.4,0xffb544,1.15*k,face)
+      }
+      this.addLight(muzzle.x,muzzle.y+1.2,muzzle.z,90*k,this.camera.position)
+      this.addShockwave(muzzle.x,height(muzzle.x,muzzle.z)+0.22,muzzle.z,2.2+t*36)
     }
-    const k=2+t*8
-    this.smoke.add(muzzle.x+t*2,muzzle.y+t*2.7,muzzle.z,k,k*.83,0xc7b597,.58-t*1.25,face)
+    // Billowing propellant blast cloud + ground dust kickup under barrel
+    const k=2.8+t*13
+    this.smoke.add(muzzle.x+dir.x*t*8,muzzle.y+t*3.2,muzzle.z+dir.z*t*8,k,k*.85,0xd2c3a4,.72*(1-t/.5),face)
+    this.smoke.add(muzzle.x+side.x*2.4,height(muzzle.x,muzzle.z)+.9+t*2.4,muzzle.z+side.z*2.4,k*.9,k*.65,0xbda77e,.48*(1-t/.5),face)
+    this.smoke.add(muzzle.x-side.x*2.4,height(muzzle.x,muzzle.z)+.9+t*2.4,muzzle.z-side.z*2.4,k*.9,k*.65,0xbda77e,.48*(1-t/.5),face)
   }
   explosion(e,t) {
-    const {x,z}=e,y=height(x,z)+1.17
-    const big=e.type==='boom',r=big?1:.45
+    const {x,z}=e,y=height(x,z)+1.1
+    const collapse=e.type==='collapse',big=e.type==='boom'||collapse
+    const r=collapse?1.42:big?1.18:.72
+    const life=collapse?2.4:1.6
     const rnd=randomSequence(e.id*51),face=this.camera.quaternion
-    for(let i=0;i<(big?11:5);i++){
-      const a=i*2.36,s=rnd()*.69+.61
-      const x0=x+Math.sin(a)*r*(.5+3*t)*s,z0=z+Math.cos(a)*r*(.5+3*t)*s
-      const d=(2+7*Math.sqrt(t))*s*r
-      const y0=y+r*(.9+7*t)*s
-      this.smoke.add(x0+t*1.33,y0,z0,d,d, i%2?0x65594d:0x393631,.81*(1-t/1.39),face)
-      if(t<.665){
-        this.flash.add(x0,y0-.7,z0,d*1.31,d*1.47,i%3?0xff8225:0xffdb49,.98*(1-t/.665),face)
-        const v=5+rnd()*17
-        const pos=new T.Vector3(Math.sin(a)*v*r,(rnd()*25+6)*r,Math.cos(a)*v*r)
-        const origin=new T.Vector3(x,y-14*t*t,z)
-        this.streak(origin.clone().addScaledVector(pos,t),origin.addScaledVector(pos,t+.066),.084*r,0xffca53)
+    if(t<.28){
+      const k=1-t/.28
+      this.addLight(x,y+3.5,z,(collapse?140:big?120:65)*k,this.camera.position)
+      this.addShockwave(x,height(x,z)+0.24,z,(3+t*(collapse?58:big?48:32))*r)
+    }
+    const puffs=collapse?18:big?14:8
+    for(let i=0;i<puffs;i++){
+      const a=i*2.36,s=rnd()*.72+.62
+      const x0=x+Math.sin(a)*r*(.8+4.6*t)*s,z0=z+Math.cos(a)*r*(.8+4.6*t)*s
+      const d=(2.8+9.5*Math.sqrt(t))*s*r
+      const y0=y+r*(1.1+8.5*t)*s
+      const smokeCol=collapse?(i%3===0?0x9e6a50:i%2?0x6c6358:0x423d37):(i%2?0x685b4d:0x36322d)
+      this.smoke.add(x0+t*1.5,y0,z0,d,d,smokeCol,.9*(1-t/life),face)
+      if(t<.72){
+        this.flash.add(x0,y0-.6,z0,d*1.35,d*1.45,i%3?0xff7a1f:0xffdd52,1.05*(1-t/.72),face)
+        const v=7+rnd()*22
+        const pos=new T.Vector3(Math.sin(a)*v*r,(rnd()*26+8)*r,Math.cos(a)*v*r)
+        const origin=new T.Vector3(x,y-15*t*t,z)
+        this.streak(origin.clone().addScaledVector(pos,t),origin.addScaledVector(pos,t+.068),.11*r,0xffd058)
       }
     }
-    this.flash.add(x,y+1,z,14*r,13*r,0xfff0a2,1.4-5*t,face)
+    // 3D tumbling masonry / terracotta / dirt chunks launched on gravity arcs
+    const chunks=collapse?26:big?18:10
+    const palette=collapse?[0x9c4b35,0xd9ccb2,0x6a6257,0x4c3728,0x3c3731]:[0x594836,0x3d352c,0x7d6c51,0x2c2722]
+    for(let i=0;i<chunks;i++){
+      const a=rnd()*6.283, spd=(5+rnd()*18)*r, vy=(9+rnd()*17)*r
+      const dy=vy*t-9.8*t*t
+      const px=x+Math.sin(a)*spd*t, pz=z+Math.cos(a)*spd*t
+      const py=height(px,pz)+0.3+Math.max(0,dy)
+      const sc=(collapse?.58+rnd()*.9:.32+rnd()*.55)*(1-t/life*.4)
+      const spin=t*(4+rnd()*9)
+      this.addDebris(px,py,pz,spin,spin*1.3,spin*.7,sc,palette[i%palette.length])
+    }
+    if(t<.34){
+      this.flash.add(x,y+1.4,z,19*r,17*r,0xfff3b0,1.6*(1-t/.34),face)
+    }
   }
   finish(state) {
     for(const e of state.effects) {
       const t=Math.max(0,state.time-e.at)
       if(e.type==='shot')this.shot(e,t)
-      if(e.type==='hit'||e.type==='boom')this.explosion(e,t)
+      if(e.type==='hit'||e.type==='boom'||e.type==='collapse')this.explosion(e,t)
       if(e.type==='warning') {
         this.ring.visible=true
         this.ring.position.set(e.x,height(e.x,e.z)+2,e.z)
@@ -171,6 +253,10 @@ class BattleEffects {
     }
     this.tracers.visible=this.tracers.count>0
     if(this.tracers.visible)this.tracers.instanceMatrix.needsUpdate=this.tracers.instanceColor.needsUpdate=true
+    this.debris.visible=this.debris.count>0
+    if(this.debris.visible)this.debris.instanceMatrix.needsUpdate=this.debris.instanceColor.needsUpdate=true
+    this.shockwaves.visible=this.shockwaves.count>0
+    if(this.shockwaves.visible)this.shockwaves.instanceMatrix.needsUpdate=true
     this.smoke.upload()
     this.flash.upload()
   }
@@ -245,14 +331,15 @@ export class Drive {
       updateTracks(tracks,a.offset)
     }
     const shot=state.effects.find(e=>nearShot(e,u,state.time))
-    const recoil=shot?clamp(1-(state.time-shot.at)/.38,0,1):0
-    body.position.set(u.x,height(u.x,u.z),u.z)
-    body.quaternion.copy(groundRotation(u.x,u.z))
+    const recoil=shot?clamp(1-(state.time-shot.at)/.42,0,1):0
+    body.position.set(u.x,surfaceHeight(u.x,u.z,state.craters),u.z)
+    body.quaternion.copy(groundRotation(u.x,u.z,state.craters))
     body.rotateY(u.yaw)
+    if(recoil>0&&u.kind!=='gun')body.rotateX(-0.048*recoil*recoil)
     turret.rotation.y=u.turret-u.yaw
-    barrel.position.set(0,.68,1.68-.71*recoil**2)
-    const slope=Math.atan((height(u.x+Math.sin(u.turret)*2,u.z+Math.cos(u.turret)*2)
-      -height(u.x-Math.sin(u.turret)*2,u.z-Math.cos(u.turret)*2))/4)
+    barrel.position.set(0,.68,1.68-.98*recoil**2)
+    const slope=Math.atan((surfaceHeight(u.x+Math.sin(u.turret)*2,u.z+Math.cos(u.turret)*2,state.craters)
+      -surfaceHeight(u.x-Math.sin(u.turret)*2,u.z-Math.cos(u.turret)*2,state.craters))/4)
     barrel.rotation.x=own?clamp(slope-pitch-.03,-.33,.115):-.017
     this.effects.exhaust(u,body,scale,state.time,detail)
   }
@@ -266,14 +353,27 @@ export class Drive {
       camera.updateProjectionMatrix()
     }
     const shot=state.effects.find(e=>nearShot(e,u,state.time))
-    const kick=shot?clamp(1-(state.time-shot.at)/.28,0,1)**2:0
+    const kick=shot?clamp(1-(state.time-shot.at)/.34,0,1)**2:0
+    // Dynamic proximity camera shake from cannon recoil + nearby shell impacts & building collapses
+    let shake=kick*(zoom?0.008:0.018)
+    for(const e of state.effects){
+      if(e.type!=='boom'&&e.type!=='collapse'&&e.type!=='hit')continue
+      const age=state.time-e.at
+      if(age<0||age>0.7)continue
+      const d=Math.sqrt(sqDist(u,e))
+      if(d>240)continue
+      const mag=(e.type==='collapse'?0.032:e.type==='boom'?0.026:0.014)*(1-age/0.7)/(1+d/38)
+      shake+=mag
+    }
     const s=Math.max(1,scaleFor[u.kind])
-    const length=zoom?0:13.2*s+kick*.61
+    const length=zoom?0:13.2*s+kick*1.18
+    const shakeYaw=Math.sin(state.time*79)*shake
+    const shakePitch=Math.cos(state.time*67)*shake
     const x=u.x-Math.sin(aimYaw)*length*Math.cos(pitch)
     const z=u.z-Math.cos(aimYaw)*length*Math.cos(pitch)
-    const y=height(u.x,u.z)+(zoom?2.75*scaleFor[u.kind]:4.5*s)-Math.sin(pitch)*length
-    camera.position.set(x,Math.max(height(x,z)+1.47,y),z)
-    camera.rotation.set(pitch+kick*.014,aimYaw+Math.PI,0,'YXZ')
+    const y=surfaceHeight(u.x,u.z,state.craters)+(zoom?2.75*scaleFor[u.kind]:4.5*s)-Math.sin(pitch)*length
+    camera.position.set(x,Math.max(surfaceHeight(x,z,state.craters)+1.47,y),z)
+    camera.rotation.set(pitch+kick*.026+shakePitch,aimYaw+Math.PI+shakeYaw,Math.sin(state.time*53)*shake*.4,'YXZ')
     camera.updateMatrixWorld()
     this.land.update(state,u,camera.position)
     this.effects.begin(camera)

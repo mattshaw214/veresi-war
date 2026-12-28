@@ -110,6 +110,19 @@ export class MapView{
     return best
   }
 
+  pickPoint(state,sx,sy,filter=null){
+    if(!state)return -1
+    let best=-1,bestD=28
+    for(let i=0;i<state.points.length;i++){
+      const pt=state.points[i]
+      if(filter&&!filter(pt,i))continue
+      const p=this.worldToScreen(pt.x,pt.z)
+      const d=Math.hypot(p.x-sx,p.y-sy)
+      if(d<bestD){bestD=d;best=i}
+    }
+    return best
+  }
+
   unitsInBox(state,team,x0,y0,x1,y1){
     if(!state)return []
     const loX=Math.min(x0,x1),hiX=Math.max(x0,x1)
@@ -147,7 +160,9 @@ export class MapView{
         this.drawFog(ctx,state,myTeam)
       }
       if(mode==='gun')this.drawBuildZones(ctx,state,myTeam)
+      this.drawDestruction(ctx,state)
       this.drawPointRings(ctx,state,now)
+      if(!side?.out)this.drawRallyLines(ctx,state,myTeam,mode,now)
       this.drawQueuedGuns(ctx,state,myTeam)
       this.drawOrders(ctx,state,myTeam,selected)
       this.drawEffects(ctx,state)
@@ -163,6 +178,7 @@ export class MapView{
     this.drawStreetLabels(ctx)
     if(state){
       this.drawPointMarkers(ctx,state,myTeam,now)
+      if(!state.sides[myTeam]?.out)this.drawRallyFlags(ctx,state,myTeam,mode)
       this.drawUnits(ctx,state,myTeam,selected)
     }else{
       this.drawPreviewMarkers(ctx,selectedTeam)
@@ -319,6 +335,93 @@ export class MapView{
     }
   }
 
+  drawRallyLines(ctx,state,team,mode,now){
+    const sp=state.spawnPoint
+    const spPt=state.points[sp]
+    if(spPt&&spPt.owner===team){
+      const pulse=0.5+0.5*Math.sin(now*0.006)
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(spPt.x,spPt.z,CAP_RADIUS+(14+pulse*10)/this.zoom,0,Math.PI*2)
+      ctx.strokeStyle='rgba(246,214,126,0.92)'
+      ctx.lineWidth=2.6/this.zoom
+      ctx.stroke()
+      ctx.restore()
+    }
+    const rallies=state.rallies||[]
+    ctx.save()
+    for(let i=0;i<rallies.length;i++){
+      const r=rallies[i],pt=state.points[i]
+      if(!r||!pt||pt.owner!==team)continue
+      const active=i===sp
+      ctx.beginPath()
+      ctx.moveTo(pt.x,pt.z)
+      ctx.lineTo(r.x,r.z)
+      ctx.strokeStyle=active?'rgba(122,232,208,0.88)':'rgba(122,232,208,0.42)'
+      ctx.lineWidth=(active?2.4:1.5)/this.zoom
+      ctx.setLineDash([10/this.zoom,7/this.zoom])
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
+    if(mode==='rally'&&spPt&&spPt.owner===team&&this.cursorWorld){
+      ctx.beginPath()
+      ctx.moveTo(spPt.x,spPt.z)
+      ctx.lineTo(this.cursorWorld.x,this.cursorWorld.z)
+      ctx.strokeStyle='rgba(122,232,208,0.95)'
+      ctx.lineWidth=2.4/this.zoom
+      ctx.setLineDash([8/this.zoom,6/this.zoom])
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
+    ctx.restore()
+  }
+
+  drawRallyFlags(ctx,state,team,mode){
+    const rallies=state.rallies||[]
+    const sp=state.spawnPoint
+    const drawFlag=(x,z,label,alpha=1)=>{
+      const pos=this.worldToScreen(x,z)
+      ctx.save()
+      ctx.globalAlpha=alpha
+      ctx.beginPath()
+      ctx.arc(pos.x,pos.y,6,0,Math.PI*2)
+      ctx.fillStyle='rgba(18,32,28,0.9)'
+      ctx.fill()
+      ctx.strokeStyle='#7ae8d0'
+      ctx.lineWidth=2
+      ctx.stroke()
+      // Pennant pole & flag
+      ctx.strokeStyle='#f6efd9'
+      ctx.lineWidth=2
+      ctx.beginPath()
+      ctx.moveTo(pos.x,pos.y);ctx.lineTo(pos.x,pos.y-18)
+      ctx.stroke()
+      ctx.fillStyle='#7ae8d0'
+      ctx.beginPath()
+      ctx.moveTo(pos.x,pos.y-18);ctx.lineTo(pos.x+13,pos.y-13);ctx.lineTo(pos.x,pos.y-8)
+      ctx.closePath()
+      ctx.fill()
+      ctx.font='700 10px Barlow, sans-serif'
+      const tw=ctx.measureText(label).width
+      ctx.fillStyle='rgba(14,24,22,0.86)'
+      this.roundRect(ctx,pos.x-tw/2-5,pos.y+9,tw+10,16,3)
+      ctx.fill()
+      ctx.fillStyle='#aef4e5'
+      ctx.textAlign='center'
+      ctx.textBaseline='middle'
+      ctx.fillText(label,pos.x,pos.y+17.5)
+      ctx.restore()
+    }
+    for(let i=0;i<rallies.length;i++){
+      const r=rallies[i],pt=state.points[i]
+      if(!r||!pt||pt.owner!==team)continue
+      drawFlag(r.x,r.z,i===sp?'RALLY':pt.name.slice(0,5).toUpperCase(),i===sp?1:0.75)
+    }
+    if(mode==='rally'&&this.cursorWorld){
+      drawFlag(this.cursorWorld.x,this.cursorWorld.z,'SET RALLY',0.85)
+    }
+  }
+
   drawQueuedGuns(ctx,state,team){
     for(const q of state.queue){
       if(q.kind!=='gun'||q.x==null)continue
@@ -395,6 +498,44 @@ export class MapView{
     ctx.restore()
   }
 
+  drawDestruction(ctx,state){
+    // Scorched terrain craters
+    if(state.craters?.length){
+      ctx.save()
+      for(const c of state.craters){
+        ctx.beginPath()
+        ctx.arc(c.x,c.z,c.r*1.25,0,Math.PI*2)
+        ctx.fillStyle='rgba(92,76,54,0.48)'
+        ctx.fill()
+        ctx.beginPath()
+        ctx.arc(c.x,c.z,c.r*0.75,0,Math.PI*2)
+        ctx.fillStyle='rgba(30,26,21,0.72)'
+        ctx.fill()
+      }
+      ctx.restore()
+    }
+    // Demolished building rubble footprints
+    if(state.ruined?.length){
+      ctx.save()
+      for(const idx of state.ruined){
+        const h=terrain.houses[idx]
+        if(!h)continue
+        const [x,z,angle=0,kind=0]=h
+        const [bw,bd]=kind===8?[11,17]:kind===7?[19,13]:kind===6?[15.5,11.5]:[10,10.5]
+        ctx.save()
+        ctx.translate(x,z)
+        ctx.rotate(-angle)
+        ctx.fillStyle='#3b352e'
+        ctx.fillRect(-bw/2,-bd/2,bw,bd)
+        ctx.strokeStyle='#7a6a58'
+        ctx.lineWidth=1.5
+        ctx.strokeRect(-bw/2,-bd/2,bw,bd)
+        ctx.restore()
+      }
+      ctx.restore()
+    }
+  }
+
   drawEffects(ctx,state){
     for(const e of state.effects){
       const age=Math.max(0,state.time-e.at)
@@ -423,16 +564,17 @@ export class MapView{
         ctx.arc(e.x,e.z,(8+age*45)/this.zoom,0,Math.PI*2)
         ctx.stroke()
         ctx.restore()
-      }else if(e.type==='boom'){
-        const k=clamp(1-age/1.4,0,1)
+      }else if(e.type==='boom'||e.type==='collapse'){
+        const life=e.type==='collapse'?2.4:1.6
+        const k=clamp(1-age/life,0,1)
         if(k<=0)continue
         ctx.save()
-        const rad=Math.max(22,(10+age*42)/this.zoom)
-        ctx.fillStyle=`rgba(255,122,42,${k*0.55})`
+        const rad=Math.max(24,(12+age*(e.type==='collapse'?52:42))/this.zoom)
+        ctx.fillStyle=e.type==='collapse'?`rgba(165,112,82,${k*0.62})`:`rgba(255,122,42,${k*0.58})`
         ctx.beginPath()
         ctx.arc(e.x,e.z,rad,0,Math.PI*2)
         ctx.fill()
-        ctx.strokeStyle=`rgba(255,220,120,${k})`
+        ctx.strokeStyle=e.type==='collapse'?`rgba(245,216,170,${k})`:`rgba(255,220,120,${k})`
         ctx.lineWidth=2.5/this.zoom
         ctx.stroke()
         ctx.restore()
