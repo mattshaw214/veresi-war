@@ -221,11 +221,13 @@ export class MapView{
       fc.fill()
     }
 
+    const groups=state.groups||[0,1,2]
+    const isAlly=t=>t>=0&&groups[t]===groups[team]
     for(const p of state.points){
-      if(p.owner===team)reveal(p.x,p.z,p.base?860:470)
+      if(isAlly(p.owner))reveal(p.x,p.z,p.base?860:470)
     }
     for(const u of state.units){
-      if(u.team===team)reveal(u.x,u.z,u.sight||TYPES[u.kind].sight)
+      if(isAlly(u.team))reveal(u.x,u.z,u.sight||TYPES[u.kind].sight)
     }
   }
 
@@ -723,12 +725,14 @@ export class MapView{
 
   drawUnits(ctx,state,myTeam,selected){
     const driven=state.driving
+    const groups=state.groups||[0,1,2]
     for(const u of state.units){
       const pos=this.worldToScreen(u.x,u.z)
       if(pos.x<-40||pos.y<-40||pos.x>this.width+40||pos.y>this.height+40)continue
       const isSel=selected.has(u.id)
       const isHover=this.hoverUnit===u.id
       const isDriven=driven===u.id
+      const isCoopAlly=u.team!==myTeam&&groups[u.team]===groups[myTeam]
       const baseScale=clamp(this.zoom*3.6,0.85,1.65)
       const sz=(u.kind==='heavy'?10.5:u.kind==='scout'?7.5:u.kind==='gun'?9:9)*baseScale
       const fill=TEAM_FILL[u.team]
@@ -737,7 +741,7 @@ export class MapView{
       ctx.save()
       ctx.translate(pos.x,pos.y)
 
-      // Selection / driven halo
+      // Selection / driven / co-op ally halo
       if(isSel||isDriven){
         ctx.beginPath()
         ctx.arc(0,0,sz+6,0,Math.PI*2)
@@ -751,6 +755,15 @@ export class MapView{
           ctx.lineWidth=1.3
           ctx.stroke()
         }
+      }else if(isCoopAlly){
+        ctx.save()
+        ctx.beginPath()
+        ctx.arc(0,0,sz+5,0,Math.PI*2)
+        ctx.strokeStyle='rgba(126,226,154,0.85)'
+        ctx.lineWidth=1.7
+        ctx.setLineDash([4,3])
+        ctx.stroke()
+        ctx.restore()
       }else if(isHover){
         ctx.beginPath()
         ctx.arc(0,0,sz+4,0,Math.PI*2)

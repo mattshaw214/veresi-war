@@ -173,10 +173,29 @@ let resuming=false
 
 let screen='home' // 'home' | 'enter' | 'joining' | 'lobby' | 'battle'
 let selectedTeam=0
+let homeMode='ffa' // 'ffa' | 'coop'
 let inspectInfo=null // {code, seats:[bool,bool,bool]}
 let seat=null // {team, token, host, code, lanUrl, solo}
 let lobbySeats=[false,false,false]
+let lobbyGroups=[0,1,2]
 let connectedSeats=[false,false,false]
+
+const isCoopGroups=g=>Array.isArray(g)&&new Set(g).size===2
+const soloIndexInGroups=g=>[0,1,2].find(i=>g.filter(v=>v===g[i]).length===1)??2
+const groupsWithSolo=soloIdx=>[0,1,2].map(i=>i===soloIdx?1:0)
+const defaultCoopGroups=(myTeam,seats=[])=>{
+  const humans=[0,1,2].filter(i=>seats[i])
+  if(humans.length===2){
+    const bot=[0,1,2].find(i=>!seats[i])
+    return groupsWithSolo(bot??2)
+  }
+  const solo=(myTeam+2)%3
+  return groupsWithSolo(solo)
+}
+const isAllied=(state,a,b)=>{
+  const g=state?.groups||[0,1,2]
+  return a>=0&&b>=0&&g[a]===g[b]
+}
 
 let prevState=null
 let currState=null
@@ -334,13 +353,23 @@ function updateHomeView(){
 
 function renderLobby(){
   if(!seat)return
+  const isHost=seat.team===seat.host
+  const coop=isCoopGroups(lobbyGroups)
+  const soloIdx=coop?soloIndexInGroups(lobbyGroups):-1
   $('roomCode').textContent=seat.code
+  for(const btn of $('lobbyMode').querySelectorAll('[data-mode]')){
+    btn.classList.toggle('active',btn.dataset.mode===(coop?'coop':'ffa'))
+    btn.disabled=!isHost
+  }
   $('roster').innerHTML=BASES.map((b,i)=>{
     const human=lobbySeats[i]
     const tag=i===seat.team
       ?(i===seat.host?'You · Host':'You')
       :human?(i===seat.host?'Host':'Ready'):'Bot'
-    return `<div class="player">${shield(i)}<span>${b.name}</span><small>${tag}</small></div>`
+    const pill=coop
+      ?`<button type="button" class="ally-pill ${i===soloIdx?'solo':'ally'}" data-solo="${i}"${isHost?'':' disabled'} title="${isHost?'Click to make this village the solo side (2v1)':'Team assignment'}">${i===soloIdx?'Solo (1)':'Allied (2)'}</button>`
+      :''
+    return `<div class="player">${shield(i)}<span>${b.name}</span>${pill}<small>${tag}</small></div>`
   }).join('')
   const base=seat.lanUrl||location.origin
   const link=`${base}/?room=${seat.code}`
@@ -350,7 +379,6 @@ function renderLobby(){
     :/^(127\.0\.0\.1|localhost)$/.test(location.hostname)
       ?'Local session only. Launch Play Veresi War.command or run with --lan for Wi-Fi play.'
       :'Share this link with friends on the same network.'
-  const isHost=seat.team===seat.host
   $('start').hidden=!isHost
   $('waiting').hidden=isHost
 }
@@ -548,6 +576,7 @@ function handleMessage(m){
     if(!seat)return
     seat.host=m.host
     lobbySeats=m.seats
+    lobbyGroups=m.groups||[0,1,2]
     currState=prevState=interpState=null
     resultShownFor=null
     if($('result').open)$('result').close()
@@ -628,11 +657,18 @@ function showResult(){
   sfx.play('chime')
   const dlg=$('result')
   const w=currState.winner
-  dlg.querySelector('h2').textContent=w===-1
-    ?'Mutual destruction'
-    :w===seat.team
-      ?`Victory — ${BASES[w].name}`
-      :`${BASES[w].name} wins`
+  const groups=currState.groups||[0,1,2]
+  const wg=currState.winnerGroup??(w>=0?groups[w]:-1)
+  const winners=wg>=0?[0,1,2].filter(i=>groups[i]===wg):[]
+  const weWon=wg>=0&&groups[seat.team]===wg
+  if(w===-1){
+    dlg.querySelector('h2').textContent='Mutual destruction'
+  }else if(winners.length>1){
+    const names=winners.map(i=>BASES[i].name).join(' & ')
+    dlg.querySelector('h2').textContent=weWon?`Allied Victory — ${names}`:`${names} win`
+  }else{
+    dlg.querySelector('h2').textContent=weWon?`Victory — ${BASES[w].name}`:`${BASES[w].name} wins`
+  }
   const summary=BASES.map((b,i)=>{
     const s=currState.sides[i]
     return `${b.name}: ${s.out?(s.reason||'Eliminated'):'Standing'}`
@@ -706,7 +742,7 @@ function updateHUD(){
   const goalEl=$('goal')
   const myBase=currState.points[team]
   const capEnemy=currState.points.find((p,i)=>p.base&&i!==team&&p.by===team&&p.progress>0)
-  const incomingWarn=currState.effects.find(e=>e.type==='warning'&&e.team!==team)
+  const incomingWarn=currState.effects.find(e=>e.type==='warning'&&!isAllied(currState,team,e.team))
   goalEl.classList.remove('danger')
   if(mySide.out){
     goalEl.classList.add('danger')
@@ -720,8 +756,10 @@ function updateHUD(){
   }else if(capEnemy){
     goalEl.textContent=`Capturing ${capEnemy.name} factory (${Math.round(capEnemy.progress*100)}%)`
   }else{
-    const foes=currState.sides.filter((s,i)=>i!==team&&!s.out).length
-    goalEl.textContent=`${foes} enemy ${foes===1?'village':'villages'} standing · Capture factories or destroy all tanks`
+    const allies=[0,1,2].filter(i=>i!==team&&isAllied(currState,team,i))
+    const foes=currState.sides.filter((s,i)=>!isAllied(currState,team,i)&&!s.out).length
+    const allyTxt=allies.length?`Allied with ${allies.map(i=>BASES[i].name).join(', ')} · `:''
+    goalEl.textContent=`${allyTxt}${foes} enemy ${foes===1?'village':'villages'} standing · Capture factories or destroy all tanks`
   }
 
   // Selection / Observer panel
@@ -926,8 +964,9 @@ function renderInfoModal(){
   const villageRows=BASES.map((b,i)=>{
     const s=currState.sides[i]
     const sectors=currState.points.filter(p=>!p.base&&p.owner===i).length
+    const rel=i===team?' (You)':isAllied(currState,team,i)?' (Ally)':' (Enemy)'
     const pill=s.out?`<span class="pill warn">${s.reason||'Eliminated'}</span>`:`<span class="pill good">Standing</span>`
-    return `<tr><td><strong>${b.name}</strong>${i===team?' (You)':''}</td><td>${BONUS[i]}</td><td class="num">${sectors}</td><td>${pill}</td></tr>`
+    return `<tr><td><strong>${b.name}</strong>${rel}</td><td>${BONUS[i]}</td><td class="num">${sectors}</td><td>${pill}</td></tr>`
   }).join('')
 
   const pointRows=currState.points.map(p=>{
@@ -993,7 +1032,8 @@ function renderDriveLabels(labels,state){
       const u=state.units.find(v=>v.id===item.id)
       if(!u)continue
       const hpPct=Math.round((u.hp/u.maxHp)*100)
-      text=`${SHORT_NAME[u.kind]} · ${Math.round(item.distance)}m${hpPct<100?` (${hpPct}%)`:''}`
+      const allyTag=seat&&u.team!==seat.team&&isAllied(state,seat.team,u.team)?'Ally · ':''
+      text=`${allyTag}${SHORT_NAME[u.kind]} · ${Math.round(item.distance)}m${hpPct<100?` (${hpPct}%)`:''}`
       color=TEAM_COLOR[u.team]
     }
     span.hidden=false
@@ -1144,14 +1184,38 @@ $('villages').addEventListener('click',e=>{
   renderVillages()
 })
 
+$('modePick').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-mode]')
+  if(!btn)return
+  homeMode=btn.dataset.mode
+  for(const b of $('modePick').querySelectorAll('[data-mode]')){
+    b.classList.toggle('active',b.dataset.mode===homeMode)
+  }
+})
+
+$('lobbyMode').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-mode]')
+  if(!btn||btn.disabled||!seat||seat.team!==seat.host)return
+  const nextGroups=btn.dataset.mode==='coop'?defaultCoopGroups(seat.team,lobbySeats):[0,1,2]
+  send({type:'mode',groups:nextGroups})
+})
+
+$('roster').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-solo]')
+  if(!btn||btn.disabled||!seat||seat.team!==seat.host)return
+  send({type:'mode',groups:groupsWithSolo(Number(btn.dataset.solo))})
+})
+
 $('solo').addEventListener('click',()=>{
   sfx.unlock()
-  send({type:'create',team:selectedTeam,solo:true})
+  const groups=homeMode==='coop'?defaultCoopGroups(selectedTeam):[0,1,2]
+  send({type:'create',team:selectedTeam,solo:true,groups})
 })
 
 $('create').addEventListener('click',()=>{
   sfx.unlock()
-  send({type:'create',team:selectedTeam,solo:false})
+  const groups=homeMode==='coop'?defaultCoopGroups(selectedTeam):[0,1,2]
+  send({type:'create',team:selectedTeam,solo:false,groups})
 })
 
 $('join').addEventListener('click',()=>{
@@ -1381,7 +1445,7 @@ mapCanvas.addEventListener('pointerdown',e=>{
       map.addPing(tx,tz,'#7ae8d0','rally')
       return
     }
-    const enemy=map.pickUnit(interpState||currState,sx,sy,u=>u.team!==seat.team)
+    const enemy=map.pickUnit(interpState||currState,sx,sy,u=>!isAllied(currState,seat.team,u.team))
     const tx=clamp(enemy?enemy.x:world.x,4,SIZE-4)
     const tz=clamp(enemy?enemy.z:world.z,4,SIZE-4)
     send({type:'order',ids,x:tx,z:tz,...(enemy?{enemy:enemy.id}:{})})

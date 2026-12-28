@@ -92,6 +92,13 @@ test('host transfer on leave, occupied port fallback, and LAN bind',{timeout:100
   await guestSock.expect('seat')
   await guestSock.expect('lobby')
 
+  // Host switches lobby to 2v1 Co-op (Veresegyház + Szada vs Erdőkertes)
+  guestSock.say({type:'mode',groups:[0,1,0]})
+  assert.ok((await guestSock.expect('error')).message)
+  hostSock.say({type:'mode',groups:[0,1,0]})
+  const coopLobby=await guestSock.expect('lobby',m=>m.groups?.[0]===m.groups?.[2])
+  assert.deepEqual(coopLobby.groups,[0,1,0])
+
   // Host leaves -> host transfers to team 2
   hostSock.say({type:'leave'})
   const transferred=await guestSock.expect('lobby',m=>m.host===2)
@@ -99,5 +106,6 @@ test('host transfer on leave, occupied port fallback, and LAN bind',{timeout:100
   guestSock.say({type:'start'})
   const started=await guestSock.expect('state')
   assert.equal(started.host,2)
+  assert.deepEqual(started.state.groups,[0,1,0])
   assert.deepEqual(started.state.sides.map(s=>s.bot),[true,true,false])
 })

@@ -33,7 +33,8 @@ Requires **Node.js 22+**.
 
 ## Villages & rules
 
-- **Victory:** Last village standing wins. A village is eliminated immediately if its factory is held uncontested by an enemy for **18 seconds**, **or** all of its mobile vehicles (tanks and scouts) are destroyed.
+- **Game modes:** Play **Free-for-all (1v1v1)** or **Co-op (2v1)**. In Co-op mode, the host can choose any two villages to ally against the third (2 humans vs 1 bot, 2 humans vs 1 human, or solo with an AI ally). Allies share radar/Fog of War, have no friendly fire, capture jointly without contesting each other, and win together.
+- **Victory:** Last village (or allied coalition) standing wins. A village is eliminated immediately if its factory is held uncontested by an enemy for **18 seconds**, **or** all of its mobile vehicles (tanks and scouts) are destroyed.
 - **Streaming economy (Total Annihilation style):** Factories stream supply continuously against your active parallel build lines. If active build draw exceeds income, reserves cover the difference; if reserves reach 0, production scales down proportionally (`income / demand`) rather than stopping.
 - **Supply sectors:** The 6 neutral white sectors (Revetek, Hegyek, Öreghegy, Margita, Ivacs, Bódis-hegy) yield nothing until held uncontested for **7 seconds**; each captured sector adds **`+35/s` income**, **`+250` reserve storage**, and **`+1` parallel build line**. Capturing an enemy factory adds **`+70/s`**, **`+500` storage**, and **`+2` build lines**.
 - **Veresegyház:** Higher factory production (`115/s` base income & `3` parallel build lines vs `85/s` & `2` lines).

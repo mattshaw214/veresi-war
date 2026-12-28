@@ -42,6 +42,14 @@ h1,h2,h3,p{margin:0}
 .village.active .radio{color:var(--ink);background:var(--gold);border-color:var(--gold)}
 .radio .icon{width:13px;height:13px;stroke-width:3}
 #homeButtons{display:grid;gap:12px}
+.mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#0c151380;padding:4px;border-radius:5px;border:1px solid var(--line)}
+.mode-switch button{min-height:34px;padding:0 8px;font-size:13px;border:1px solid transparent;background:none;color:var(--dim)}
+.mode-switch button.active{background:#e5c27b26;border-color:#e5c27b90;color:var(--gold)}
+#lobbyMode{margin-top:12px}
+.ally-pill{min-height:26px;padding:0 9px;font-size:11.5px;border-radius:3px;border:1px solid var(--line);margin-left:auto}
+.ally-pill.ally{background:#2d6e4966;border-color:#7ee29a70;color:#9df0b7}
+.ally-pill.solo{background:#8c322666;border-color:#eb7c6a70;color:#ffb4a5}
+.player .ally-pill+small{margin-left:8px}
 .gold{background:linear-gradient(180deg,#f1d190,#ddaf60);color:#19231f;border:1px solid #f3d599;font-weight:700;box-shadow:0 3px 8px #0003}
 .gold:hover:enabled{background:linear-gradient(180deg,#ffe4aa,#edc376);border-color:#ffe8b1;box-shadow:0 4px 16px #bfa16535}
 .wide{width:100%;font-size:18px;min-height:54px}

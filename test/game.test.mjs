@@ -165,6 +165,27 @@ test('controlled points can spawn units with rally stations, and eliminated play
   assert.equal(g.command(0,{type:'order',ids:[foe.id],x:3000,z:3000}),false)
   assert.equal(g.command(0,{type:'build',kind:'tank'}),false)
 })
+test('2v1 co-op mode shares vision, prevents friendly fire, protects allied bases, and awards joint victory',()=>{
+  const g=new Game([],0,[0,0,1]) // Veresegyház + Erdőkertes vs Szada
+  const vTank=own(g,0)[0], eTank=own(g,1)[0]
+  // Shared vision across the map
+  assert.ok(g.snapshot(0).units.some(u=>u.team===1),'ally units are visible across the map')
+  // No friendly fire when adjacent or under allied barrage
+  place(eTank,BASES[0].x,BASES[0].z)
+  place(vTank,BASES[0].x+40,BASES[0].z)
+  const vHp=vTank.hp, eHp=eTank.hp
+  assert.ok(g.command(1,{type:'barrage',x:vTank.x,z:vTank.z}))
+  play(g,6)
+  assert.equal(vTank.hp,vHp,'allied barrage and tanks never damage ally')
+  assert.equal(eTank.hp,eHp,'ally never shoots back')
+  assert.equal(g.points[0].progress,0,'ally never captures allied factory')
+  // Eliminating solo opponent (Szada) wins immediately for the 2-village coalition
+  for(const u of own(g,2))u.hp=0
+  play(g,0.5)
+  assert.equal(g.sides[2].out,true)
+  assert.equal(g.winnerGroup,0)
+  assert.ok(g.winner===0||g.winner===1)
+})
 test('bots respect fog of war, form waves, and finish a three-way match',()=>{
   const g=new Game([0,1,2],3)
   // At match start Erdőkertes cannot see any enemies, so it must not fire barrage blindly

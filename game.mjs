@@ -15,13 +15,20 @@ const roadBoost=[1,1.07,1.13,1.2]
 const round=n=>Math.round(n*100)/100
 const cooldownFor=u=>TYPES[u.kind].reload
 
+export function validGroups(g){
+  if(!Array.isArray(g)||g.length!==3||!g.every(n=>Number.isInteger(n)&&n>=0&&n<=2))return false
+  return new Set(g).size>=2
+}
+
 export class Game{
-  constructor(bots=[],seed=0){
+  constructor(bots=[],seed=0,groups=[0,1,2]){
     this.time=0
     this.winner=null
+    this.winnerGroup=null
     this.uid=0
     this.cid=0
     this.seed=seed>>>0
+    this.groups=validGroups(groups)?[...groups]:[0,1,2]
     this.points=POINTS.map((p,i)=>({...p,owner:i<3?i:-1,by:-1,progress:0}))
     this.units=[]
     this.effects=[]
@@ -42,6 +49,12 @@ export class Game{
       }
     }
   }
+  isAlly(a,b){
+    return a>=0&&b>=0&&this.groups[a]===this.groups[b]
+  }
+  isEnemy(a,b){
+    return a>=0&&b>=0&&this.groups[a]!==this.groups[b]
+  }
   spawn(team,kind,x,z){
     const p=dry(x,z)
     const yaw=bearing(p,{x:3000,z:3000})
@@ -54,9 +67,9 @@ export class Game{
     this.effects.push({id:++this.uid,type,x,z,tx,tz,at:this.time,team})
   }
   sees(team,u){
-    if(u.team===team||this.sides[team].out||this.winner!==null)return true
-    if(this.points.some(p=>p.owner===team&&inRange(p,u,p.base?860:470)&&lineOfSight(p,u,20,this.ruined)))return true
-    return this.units.some(v=>v.team===team&&v.hp>0&&inRange(v,u,spotting(v))&&lineOfSight(v,u,team===2?12:4,this.ruined))
+    if(this.isAlly(team,u.team)||this.sides[team].out||this.winner!==null)return true
+    if(this.points.some(p=>this.isAlly(team,p.owner)&&inRange(p,u,p.base?860:470)&&lineOfSight(p,u,20,this.ruined)))return true
+    return this.units.some(v=>this.isAlly(team,v.team)&&v.hp>0&&inRange(v,u,spotting(v))&&lineOfSight(v,u,v.team===2?12:4,this.ruined))
   }
   addCrater(x,z,r,depth){
     const cx=Math.round(clamp(x,8,SIZE-8)),cz=Math.round(clamp(z,8,SIZE-8))
@@ -165,7 +178,7 @@ export class Game{
         return true
       }
       if(!validPoint(m))return false
-      const target=this.units.find(u=>u.id===m.enemy&&u.team!==team&&this.sees(team,u))
+      const target=this.units.find(u=>u.id===m.enemy&&this.isEnemy(team,u.team)&&this.sees(team,u))
       let moved=false
       for(const [i,u] of group.entries()){
         const r=group.length===1?0:Math.min(96,27*Math.sqrt(group.length))
@@ -282,7 +295,7 @@ export class Game{
         this.blastArea(u.team,x,z,u.kind==='heavy'?18:12,spec.damage*0.85,craterR,craterD)
         // Small splash damage if an enemy is hugging the blasted wall/ground
         for(const v of this.units){
-          if(v.team===u.team||v.hp<=0)continue
+          if(!this.isEnemy(u.team,v.team)||v.hp<=0)continue
           const d=distance(v,{x,z})
           if(d<14)v.hp-=Math.round(spec.damage*0.45*(1-d/14))
         }
@@ -319,7 +332,7 @@ export class Game{
         let best=null,score=Infinity
         const impact=this.traceManualShot(u,input.pitch)
         for(const v of this.units){
-          if(v.team===u.team||v.hp<=0)continue
+          if(!this.isEnemy(u.team,v.team)||v.hp<=0)continue
           const d=distance(u,v)
           if(d>t.range||d>impact.dist+16)continue
           const error=Math.abs(delta(bearing(u,v)-u.turret))
@@ -332,7 +345,7 @@ export class Game{
     }
     let enemy=null,near=Infinity
     for(const v of this.units){
-      if(v.team===u.team||v.hp<=0||!inRange(u,v,t.range))continue
+      if(!this.isEnemy(u.team,v.team)||v.hp<=0||!inRange(u,v,t.range))continue
       const d=distance(u,v)
       if((d<near||v.id===u.focus)&&lineOfSight(u,v,0,this.ruined)){
         near=d;enemy=v
@@ -365,21 +378,28 @@ export class Game{
   }
   capture(dt){
     for(const [i,p] of this.points.entries()){
-      const here=new Set(this.units.filter(u=>mobile(u)&&inRange(p,u,CAP_RADIUS)).map(u=>u.team))
-      const [team]=here
-      if(here.size===1&&team!==p.owner){
-        if(p.by!==team){p.by=team;p.progress=0}
-        p.progress+=dt/(p.base?18:7)
-        if(p.progress>=1){
-          const prevOwner=p.owner
-          if(prevOwner>=0&&prevOwner!==team){
-            this.sides[prevOwner].rallies[i]=null
-            if(this.sides[prevOwner].spawnPoint===i)this.sides[prevOwner].spawnPoint=prevOwner
+      const present=this.units.filter(u=>mobile(u)&&inRange(p,u,CAP_RADIUS))
+      const groupsHere=new Set(present.map(u=>this.groups[u.team]))
+      if(groupsHere.size===1){
+        const [grp]=groupsHere
+        const alreadyAllied=p.owner>=0&&this.groups[p.owner]===grp
+        if(!alreadyAllied){
+          const team=present.find(u=>u.team===p.by)?.team??present[0].team
+          if(p.by!==team){p.by=team;p.progress=0}
+          p.progress+=dt/(p.base?18:7)
+          if(p.progress>=1){
+            const prevOwner=p.owner
+            if(prevOwner>=0&&prevOwner!==team){
+              this.sides[prevOwner].rallies[i]=null
+              if(this.sides[prevOwner].spawnPoint===i)this.sides[prevOwner].spawnPoint=prevOwner
+            }
+            if(p.base&&p.owner===i)this.eliminate(i,'Factory captured')
+            p.owner=team;p.by=-1;p.progress=0
           }
-          if(p.base&&p.owner===i)this.eliminate(i,'Factory captured')
-          p.owner=team;p.by=-1;p.progress=0
+          continue
         }
-      }else if(p.progress>0){
+      }
+      if(p.progress>0){
         p.progress=Math.max(0,p.progress-dt*.12)
         if(!p.progress)p.by=-1
       }
@@ -412,7 +432,7 @@ export class Game{
     const queuedGuns=s.queue.filter(q=>q.kind==='gun').length
     const scouts=ours.filter(u=>u.kind==='scout')
     const heavies=ours.filter(u=>u.kind==='heavy')
-    const visibleEnemies=this.units.filter(v=>v.team!==team&&v.hp>0&&this.sees(team,v))
+    const visibleEnemies=this.units.filter(v=>this.isEnemy(team,v.team)&&v.hp>0&&this.sees(team,v))
 
     // 1. Faction-aware streaming production (Total Annihilation style: balance drain vs income + reserves)
     const maxBotQueue=Math.min(s.capacity+1,6)
@@ -452,10 +472,10 @@ export class Game{
 
     if(!ours.length)return
 
-    // 2b. Evade visible incoming artillery warnings
+    // 2b. Evade visible incoming enemy artillery warnings
     const evadingIds=new Set()
     for(const w of this.effects){
-      if(w.type!=='warning'||w.team===team)continue
+      if(w.type!=='warning'||!this.isEnemy(team,w.team))continue
       for(const u of ours){
         if(!inRange(u,w,AOE+35))continue
         evadingIds.add(u.id)
@@ -485,7 +505,7 @@ export class Game{
 
     // 4. Independent early recon / high-ground scout (especially for Szada)
     const leadScout=free.find(u=>u.kind==='scout')
-    const sectors=this.points.filter(p=>!p.base&&p.owner!==team)
+    const sectors=this.points.filter(p=>!p.base&&!this.isAlly(team,p.owner))
     if(leadScout&&sectors.length){
       const scoreSector=p=>{
         const d=distance(leadScout,p)
@@ -506,8 +526,8 @@ export class Game{
 
     let goal=s.objective
     const goalIdx=goal?this.points.indexOf(goal):-1
-    if(!goal||goal.owner===team||(goal.base&&goalIdx>=0&&this.sides[goalIdx].out)){
-      const factories=this.points.slice(0,3).filter((p,i)=>i!==team&&!this.sides[i].out)
+    if(!goal||this.isAlly(team,goal.owner)||(goal.base&&goalIdx>=0&&this.sides[goalIdx].out)){
+      const factories=this.points.slice(0,3).filter((p,i)=>this.isEnemy(team,i)&&!this.sides[i].out)
       const ownedSectors=this.points.filter(p=>!p.base&&p.owner===team).length
       const wantSectors=(this.time<140||ownedSectors<2)&&sectors.length
       const pool=wantSectors?sectors:factories
@@ -566,7 +586,7 @@ export class Game{
       if(w.type==='warning'&&this.time-w.at>=3){
         w.type='boom';w.at=this.time
         this.blastArea(w.team,w.x,w.z,AOE*0.55,80,15,2.3)
-        for(const v of this.units)if(v.team!==w.team&&inRange(v,w,AOE)){
+        for(const v of this.units)if(this.isEnemy(w.team,v.team)&&inRange(v,w,AOE)){
           v.hp-=Math.round(92-35*distance(v,w)/AOE)
           this.addEffect('boom',w.team,v.x,v.z)
         }
@@ -583,7 +603,12 @@ export class Game{
     for(const s of this.sides)if(!s.out&&!this.units.some(u=>u.team===s.team&&mobile(u)))this.eliminate(s.team,'All tanks lost')
     this.capture(dt)
     const alive=this.sides.filter(s=>!s.out)
-    if(alive.length<=1){this.winner=alive[0]?.team??-1;return}
+    const aliveGroups=new Set(alive.map(s=>this.groups[s.team]))
+    if(aliveGroups.size<=1){
+      this.winner=alive[0]?.team??-1
+      this.winnerGroup=alive[0]?this.groups[alive[0].team]:-1
+      return
+    }
     for(const s of alive){
       this.produce(s,dt)
       if(s.bot&&s.nextThink<=this.time){s.nextThink=this.time+6;this.think(s)}
@@ -592,9 +617,10 @@ export class Game{
   snapshot(team){
     const s=this.sides[team]
     const visible=this.units.filter(u=>this.sees(team,u))
-    const effects=this.effects.filter(e=>e.team===team||e.type==='warning'||s.out||
+    const effects=this.effects.filter(e=>this.isAlly(team,e.team)||e.type==='warning'||s.out||
       visible.some(v=>inRange(v,e,e.type==='collapse'||e.type==='boom'?450:220)||inRange(v,{x:e.tx,z:e.tz},220)))
-    return {time:round(this.time),winner:this.winner,points:this.points,driving:s.driving,
+    return {time:round(this.time),winner:this.winner,winnerGroup:this.winnerGroup,groups:this.groups,
+      points:this.points,driving:s.driving,
       supply:Math.floor(s.cash),storage:s.storage,income:round(s.income),
       demand:round(s.demand),drain:round(s.drain),efficiency:round(s.efficiency),capacity:s.capacity,
       spawnPoint:s.spawnPoint,rallies:s.rallies,

@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {WebSocketServer,WebSocket} from 'ws'
-import {Game} from './game.mjs'
+import {Game,validGroups} from './game.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url))
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp'}
@@ -89,7 +89,7 @@ export async function startServer({port=8745,lan=false}={}){
   const url='http://127.0.0.1:'+boundPort
   const lanUrl=address?'http://'+address+':'+boundPort:null
   function lobby(r){
-    for(const s of r.seats)if(s?.socket)send(s.socket,{type:'lobby',host:r.host,code:r.code,seats:r.seats.map(v=>!!v?.socket)})
+    for(const s of r.seats)if(s?.socket)send(s.socket,{type:'lobby',host:r.host,code:r.code,seats:r.seats.map(v=>!!v?.socket),groups:r.groups})
   }
   function pushState(r){
     for(const [team,s] of r.seats.entries())if(s?.socket){
@@ -98,7 +98,7 @@ export async function startServer({port=8745,lan=false}={}){
   }
   function start(r){
     const bots=[0,1,2].filter(team=>!r.seats[team]?.socket)
-    r.game=new Game(bots)
+    r.game=new Game(bots,0,r.groups)
     pushState(r)
   }
   wss.on('connection',(socket,req)=>{
@@ -142,7 +142,7 @@ export async function startServer({port=8745,lan=false}={}){
           if(rooms.size>=32)return err('All rooms busy. Close unused games and retry.')
           let code
           do{code=randomBytes(3).toString('hex').toUpperCase()}while(rooms.has(code))
-          room={code,host:m.team,seats:[null,null,null],game:null,solo:!!m.solo}
+          room={code,host:m.team,seats:[null,null,null],game:null,solo:!!m.solo,groups:validGroups(m.groups)?[...m.groups]:[0,1,2]}
           rooms.set(code,room)
         }else if(['join','resume','inspect'].includes(m.type)){
           const existing=rooms.get(String(m.code).trim().toUpperCase())
@@ -173,7 +173,13 @@ export async function startServer({port=8745,lan=false}={}){
         return
       }
       if(room.seats[team]?.socket!==socket)return
-      if(m.type==='start'){
+      if(m.type==='mode'){
+        if(team!==room.host)return err('Only the host can change match mode.')
+        if(room.game&&room.game.winner===null)return err('Cannot change teams mid-battle.')
+        if(!validGroups(m.groups))return err('Invalid team setup.')
+        room.groups=[...m.groups]
+        lobby(room)
+      }else if(m.type==='start'){
         if(team!==room.host)return err('Only the host can start the match.')
         if(room.game&&room.game.winner===null)return err('Battle already underway.')
         start(room)
