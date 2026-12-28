@@ -47,6 +47,7 @@
   </div>
 </aside>
 <div id="tools">
+  <button id="econBtn" hidden title="Economy & logistics details (I)"><i data-i="chart"></i><span>Logistics</span></button>
   <button id="guide"><i data-i="book"></i><span>Field guide</span></button>
   <button id="sound" title="Toggle sound" aria-label="Toggle sound"><i data-i="vol"></i></button>
   <button id="full" title="Fullscreen" aria-label="Fullscreen"><i data-i="full"></i></button>
@@ -54,7 +55,11 @@
 <div id="command" hidden>
   <div id="intel" class="hud">
     <span id="badge"></span><div><h2 id="myTown"></h2><small id="status"></small></div>
-    <span id="funds"></span>
+    <button type="button" id="econ" title="Open economy & production breakdown (I)">
+      <span class="econ-top"><b id="funds"></b><em id="flow"></em></span>
+      <span class="bar-track" aria-hidden="true"><i id="reserveFill"></i></span>
+      <span class="econ-sub"><small id="rates"></small><small id="effBadge"></small></span>
+    </button>
     <span id="elapsed"></span>
   </div>
   <div id="goal" class="hud"></div>
@@ -91,13 +96,28 @@
   <p>Be the last village standing. Hold an enemy factory uncontested for <strong>18 seconds</strong> or destroy every enemy tank and scout to eliminate that village. Defend yours the same way.</p>
   <h3>Command the map</h3>
   <p>Click a tank or drag a selection. Use <kbd>A</kbd> for all tanks, <kbd>Shift</kbd> to add to a group. Right-click a destination or an enemy to give orders. Crews fire on their own. Press <kbd>H</kbd> to hold. Scroll to zoom and drag with the middle button or spacebar to pan.</p>
-  <p>Hold a supply point for 7 seconds to earn an extra 0.65 supply per second. Buy vehicles anytime. Place a bunker near your factory or a captured point. Click a queued item to cancel. Hills can hide enemies from view.</p>
+  <p>Production streams continuously against your income. Active factory lines pull supply per second; if demand exceeds income, reserves cover the gap. If reserves empty, production slows proportionally rather than stopping. Capture neutral white supply points for 7 seconds to gain +35/s income, +250 reserve storage, and +1 parallel build line. Press <kbd>I</kbd> or click the supply bar for detailed logistics. Click a queued item to cancel.</p>
   <h3>Take the wheel</h3>
   <p>Double-click a tank or use <kbd>Tab</kbd>. Drive with <kbd>WASD</kbd>, move the mouse to aim, and fire with left click or <kbd>Space</kbd>. The gun adjusts elevation. Hold <kbd>Shift</kbd> for the scope. Press <kbd>Tab</kbd> to return to the map. The battle keeps going.</p>
   <h3>Play together</h3>
   <p>Choose Host game and share the invitation. Friends open it in a desktop browser and choose an open village. Computers fill empty seats. Reload to reconnect.</p>
   <footer>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> (ODbL). Terrain from <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">Mapzen</a>. Produced using Copernicus data and information funded by the European Union – EU-DEM layers.</footer>
   <button id="quit">Leave match</button>
+</dialog>
+<dialog id="info" closedby="any" aria-label="Logistics and battlefield details">
+  <div class="eyebrow country"><i class="flag"></i>Command Brief</div>
+  <button class="dismiss" aria-label="Close logistics"><i data-i="close"></i></button>
+  <h2>Logistics &amp; Intel</h2>
+  <div class="tabs">
+    <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Logistics sections">
+      <button type="button" role="tab" id="tab-econ" aria-selected="true" focusgroupstart>Economy</button>
+      <button type="button" role="tab" id="tab-units" aria-selected="false">Units</button>
+      <button type="button" role="tab" id="tab-map" aria-selected="false">Map &amp; Points</button>
+    </div>
+    <div role="tabpanel" id="panel-econ" aria-labelledby="tab-econ" tabindex="0"><div class="tab-body" id="infoEcon"></div></div>
+    <div role="tabpanel" id="panel-units" aria-labelledby="tab-units" hidden><div class="tab-body" id="infoUnits"></div></div>
+    <div role="tabpanel" id="panel-map" aria-labelledby="tab-map" hidden><div class="tab-body" id="infoMap"></div></div>
+  </div>
 </dialog>
 <dialog id="result"><div class="eyebrow">After action</div><h2></h2><p></p><button class="gold wide" id="again">Play again</button><button id="exit">Main menu</button></dialog>
 <script type="module" src="/app.js"></script>

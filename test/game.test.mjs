@@ -84,8 +84,37 @@ test('buildable fixed gun and map order ignored if location or sender is invalid
   play(g,TYPES.gun.seconds+1)
   assert.ok(g.units.some(u=>u.kind==='gun'&&u.x===v.x+60))
 })
+test('Total Annihilation streaming economy drains reserves, slows on stall, and grows from neutral points',()=>{
+  const g=new Game()
+  // Team 1 starts with 85/s income, 1000/1500 reserves, 2 parallel build lines
+  const s=g.sides[1]
+  assert.equal(s.income,85)
+  assert.equal(s.storage,1500)
+  assert.equal(s.capacity,2)
+  // Queue 2 heavy tanks (2 * 80/s = 160/s demand > 85/s income -> net -75/s draining reserves)
+  assert.ok(g.command(1,{type:'build',kind:'heavy'}))
+  assert.ok(g.command(1,{type:'build',kind:'heavy'}))
+  const before=s.cash
+  play(g,4)
+  assert.equal(s.efficiency,1)
+  assert.ok(s.cash<before-250,'reserves drain when demand exceeds income')
+  // Empty reserves and verify production scales proportionally to income/demand instead of freezing
+  s.cash=0
+  play(g,1)
+  assert.ok(s.efficiency>0.5&&s.efficiency<0.56,`expected ~85/160 efficiency, got ${s.efficiency}`)
+  assert.equal(s.cash,0)
+  // Capturing a neutral white sector adds +35/s income, +250 storage, and +1 parallel build line
+  const sector=g.points[3]
+  assert.equal(sector.owner,-1)
+  place(own(g,1)[0],sector.x,sector.z)
+  play(g,8)
+  assert.equal(sector.owner,1)
+  assert.equal(s.income,120)
+  assert.equal(s.storage,1750)
+  assert.equal(s.capacity,3)
+})
 test('bots respect fog of war, form waves, and finish a three-way match',()=>{
-  const g=new Game([0,1,2],2)
+  const g=new Game([0,1,2],3)
   // At match start Erdőkertes cannot see any enemies, so it must not fire barrage blindly
   g.think(g.sides[1])
   assert.equal(g.sides[1].barrage,0)

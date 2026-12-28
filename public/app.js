@@ -1,5 +1,5 @@
-import {BASES,SIZE,clamp,distance} from './world.js'
-import {TYPES,LIMIT,GUN_LIMIT} from './rules.js'
+import {BASES,SIZE,clamp,distance,height} from './world.js'
+import {TYPES,ECON,LIMIT,GUN_LIMIT} from './rules.js'
 import {icon,shield,vehicle} from './art.js'
 import {MapView} from './map.js'
 import {Drive} from './drive.js'
@@ -7,7 +7,7 @@ import {Drive} from './drive.js'
 const $=id=>document.getElementById(id)
 const SEAT_KEY='veresi.seat'
 const BONUS=[
-  'Higher factory supply (+31%)',
+  '115/s base income · 3 build lines',
   'Warned area artillery barrage',
   'High-ground long-range spotting'
 ]
@@ -201,14 +201,15 @@ function renderVillages(){
   }
 }
 
-// Build production buttons once
+// Build production buttons once (Total Annihilation streaming: show /s drain + total cost)
 function initProductionButtons(){
   const container=$('builds')
   container.innerHTML=Object.entries(TYPES).map(([kind,t])=>
-    `<button type="button" data-build="${kind}" title="${t.name} (${t.cost} supply, ${t.seconds}s)">
+    `<button type="button" data-build="${kind}" title="${t.name}: ${t.drain}/s for ${t.seconds}s (${t.cost} total)">
       ${vehicle(kind)}
       <span>${SHORT_NAME[kind]}</span>
-      <b>${t.cost}</b>
+      <b>-${t.drain}/s</b>
+      <small>${t.cost} · ${t.seconds}s</small>
     </button>`
   ).join('')
 }
@@ -234,6 +235,7 @@ function updateHomeView(){
     const panelW=$('home').getBoundingClientRect().width
     map.fit(window.innerWidth>545?panelW:0)
   }
+  $('econBtn').hidden=!inBattle
   $('quit').hidden=!seat
 }
 
@@ -392,6 +394,7 @@ function resetToHome(notifyServer=true){
   $('connecting').hidden=true
   if($('result').open)$('result').close()
   if($('manual').open)$('manual').close()
+  if($('info').open)$('info').close()
   if(location.search)history.replaceState(null,'',location.pathname)
   screen='home'
   updateHomeView()
@@ -535,16 +538,41 @@ function updateHUD(){
   const queuedGuns=currState.queue.filter(q=>q.kind==='gun').length
   const sectors=currState.points.filter(p=>!p.base&&p.owner===team).length
 
-  // Top-left intel bar
+  // Top-left intel & TA streaming economy bar
   if($('badge').dataset.team!==String(team)){
     $('badge').dataset.team=String(team)
     $('badge').innerHTML=shield(team)
   }
+  const storage=currState.storage||ECON.baseStorage
+  const income=currState.income??0
+  const demand=currState.demand??0
+  const drain=currState.drain??0
+  const eff=currState.efficiency??1
+  const cap=currState.capacity??ECON.baseCapacity[team]
+  const activeLines=Math.min(cap,currState.queue.length)
+  const net=Math.round(income-demand)
+  const pct=clamp((currState.supply/storage)*100,0,100)
+  const stalled=eff<0.99&&demand>0
+
   $('myTown').textContent=BASES[team].name
   $('status').textContent=mySide.out
     ?`Eliminated · ${mySide.reason}`
     :`${sectors} ${sectors===1?'sector':'sectors'} · ${mobiles.length} ${mobiles.length===1?'vehicle':'vehicles'}`
-  $('funds').innerHTML=`${currState.supply} <small>+${currState.income.toFixed(2)}/s</small>`
+  $('funds').textContent=`${currState.supply.toLocaleString()} / ${storage.toLocaleString()}`
+  const flowEl=$('flow')
+  flowEl.className=stalled?'stall':net<0?'neg':'pos'
+  flowEl.textContent=stalled
+    ?`STALL (${Math.round(eff*100)}%)`
+    :`${net>=0?'+':''}${net}/s`
+  const fillEl=$('reserveFill')
+  fillEl.style.width=`${pct.toFixed(1)}%`
+  const trackEl=fillEl.parentElement
+  trackEl.classList.toggle('stall',stalled)
+  trackEl.classList.toggle('low',!stalled&&pct<25)
+  $('rates').textContent=`+${Math.round(income)}/s · -${Math.round(demand)}/s · ${activeLines}/${cap} lines`
+  const effEl=$('effBadge')
+  effEl.classList.toggle('warn',stalled)
+  effEl.textContent=stalled?`${Math.round(eff*100)}% spd`:(demand>0?'100%':'Idle')
   $('elapsed').textContent=fmtTime(currState.time)
 
   // Objective / warning banner
@@ -587,26 +615,30 @@ function updateHUD(){
   $('stop').disabled=mySide.out||selUnits.length===0
   $('drive').disabled=mySide.out||mobiles.length===0
 
-  // Production panel
-  $('count').textContent=`${mobiles.length+queuedMobile}/${LIMIT} · ${guns.length+queuedGuns}/${GUN_LIMIT} guns`
+  // Production panel (TA streaming: queue anytime within unit/queue caps)
+  $('count').textContent=`${mobiles.length+queuedMobile}/${LIMIT} units · ${guns.length+queuedGuns}/${GUN_LIMIT} guns · ${activeLines}/${cap} lines`
   for(const btn of $('builds').querySelectorAll('[data-build]')){
     const kind=btn.dataset.build
-    const t=TYPES[kind]
     const fixed=kind==='gun'
     const atCap=fixed?(guns.length+queuedGuns>=GUN_LIMIT):(mobiles.length+queuedMobile>=LIMIT)
-    btn.disabled=mySide.out||currState.queue.length>=4||currState.supply<t.cost||atCap
+    btn.disabled=mySide.out||currState.queue.length>=ECON.maxQueue||atCap
     btn.classList.toggle('gold',placeMode==='gun'&&fixed)
   }
 
-  // Queue buttons
+  // Queue buttons with live build progress bars
   const qEl=$('queue')
-  const qKey=currState.queue.map(q=>q.kind+':'+Math.ceil(q.left)).join('|')
+  const qKey=currState.queue.map(q=>`${q.kind}:${Math.round((q.spent/q.cost)*100)}:${Math.ceil(q.left)}:${q.active?1:0}`).join('|')+'|'+Math.round(eff*100)
   if(qEl.dataset.key!==qKey){
     qEl.dataset.key=qKey
-    qEl.innerHTML=currState.queue.map((q,i)=>
-      `<button type="button" data-cancel="${i}" title="Click to cancel (${TYPES[q.kind].name})">${vehicle(q.kind)}<span>${Math.ceil(q.left)}s</span></button>`
-    ).join('')
+    qEl.innerHTML=currState.queue.map((q,i)=>{
+      const pctDone=clamp(Math.round((q.spent/q.cost)*100),0,100)
+      const cls=q.active?(stalled?'active stalled':'active'):'waiting'
+      const tag=q.active?`${Math.ceil(q.left)}s`:'Wait'
+      return `<button type="button" class="${cls}" style="--p:${pctDone}%" data-cancel="${i}" title="Click to cancel ${TYPES[q.kind].name} (${pctDone}% built, -${q.drain}/s)">${vehicle(q.kind)}<span>${tag}</span></button>`
+    }).join('')
   }
+
+  if($('info').open)renderInfoModal()
 
   // Erdőkertes barrage button
   const strike=$('strike')
@@ -642,6 +674,109 @@ function updateHUD(){
       $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
     }
   }
+}
+
+// Render detailed Logistics & Intel info pages
+function renderInfoModal(){
+  if(!currState||!seat)return
+  const team=seat.team
+  const storage=currState.storage||ECON.baseStorage
+  const income=currState.income??0
+  const demand=currState.demand??0
+  const eff=currState.efficiency??1
+  const cap=currState.capacity??ECON.baseCapacity[team]
+  const net=income-demand
+  const pct=clamp((currState.supply/storage)*100,0,100)
+  const eta=net<-0.5
+    ?(currState.supply>0?`Empty in ${Math.ceil(currState.supply/-net)}s`:'Reserves depleted — slowed')
+    :net>0.5
+      ?(currState.supply<storage?`Full in ${Math.ceil((storage-currState.supply)/net)}s`:'Reserves full')
+      :'Balanced flow'
+
+  // Tab 1: Economy breakdown
+  const ownedSectors=currState.points.filter(p=>!p.base&&p.owner===team)
+  const extraFactories=currState.points.filter((p,i)=>p.base&&i!==team&&p.owner===team)
+  const neutralSectors=currState.points.filter(p=>!p.base&&p.owner===-1)
+  const incomeRows=[
+    `<tr><td>${BASES[team].name} Factory (Home)</td><td class="num">+${ECON.baseIncome[team]}/s</td><td class="num">+${ECON.baseStorage}</td><td class="num">${ECON.baseCapacity[team]} lines</td></tr>`,
+    ...ownedSectors.map(p=>`<tr><td>${p.name} (Sector)</td><td class="num">+${ECON.sectorIncome}/s</td><td class="num">+${ECON.sectorStorage}</td><td class="num">+${ECON.sectorCapacity} line</td></tr>`),
+    ...extraFactories.map(p=>`<tr><td>${p.name} (Captured Factory)</td><td class="num">+${ECON.factoryIncome}/s</td><td class="num">+${ECON.factoryStorage}</td><td class="num">+${ECON.factoryCapacity} lines</td></tr>`)
+  ].join('')
+
+  const queueRows=currState.queue.length
+    ?currState.queue.map(q=>{
+      const done=Math.round((q.spent/q.cost)*100)
+      const status=q.active
+        ?(eff<0.99?`<span class="pill warn">Slowed (${Math.round(eff*100)}%)</span>`:`<span class="pill good">Building · ${Math.ceil(q.left)}s</span>`)
+        :`<span class="pill neutral">Queued</span>`
+      return `<tr><td>${TYPES[q.kind].name}</td><td class="num">${q.active?`-${q.drain}/s`:'0/s'}</td><td class="num">${done}% (${q.spent}/${q.cost})</td><td>${status}</td></tr>`
+    }).join('')
+    :`<tr><td colspan="4" style="color:var(--dim)">No active production. Queue units from the Production panel — builds stream continuously against your income.</td></tr>`
+
+  $('infoEcon').innerHTML=`
+    <div class="stat-grid">
+      <div class="stat-card"><small>Reserves</small><strong>${currState.supply.toLocaleString()} / ${storage.toLocaleString()}</strong><span>${eta}</span></div>
+      <div class="stat-card"><small>Net Flow</small><strong style="color:${eff<0.99?'#ff7864':net<0?'#f4b860':'#7ee29a'}">${net>=0?'+':''}${Math.round(net)}/s</strong><span>+${Math.round(income)}/s in · -${Math.round(demand)}/s draw</span></div>
+      <div class="stat-card"><small>Build Efficiency</small><strong style="color:${eff<0.99?'#ff7864':'#7ee29a'}">${Math.round(eff*100)}%</strong><span>${Math.min(cap,currState.queue.length)} / ${cap} parallel lines active</span></div>
+    </div>
+    <div class="bar-track${eff<0.99?' stall':pct<25?' low':''}" style="height:10px"><i style="width:${pct.toFixed(1)}%"></i></div>
+    <table class="info-table">
+      <thead><tr><th>Supply Source</th><th class="num">Income</th><th class="num">Storage</th><th class="num">Capacity</th></tr></thead>
+      <tbody>${incomeRows}</tbody>
+    </table>
+    <table class="info-table">
+      <thead><tr><th>Active &amp; Queued Production</th><th class="num">Draw</th><th class="num">Progress</th><th>Status</th></tr></thead>
+      <tbody>${queueRows}</tbody>
+    </table>
+    <p style="font-size:12.5px;color:var(--dim);margin:0">${neutralSectors.length?`${neutralSectors.length} neutral white supply ${neutralSectors.length===1?'sector':'sectors'} available (${neutralSectors.map(p=>p.name).join(', ')}) — each adds +${ECON.sectorIncome}/s, +${ECON.sectorStorage} storage, and +${ECON.sectorCapacity} build line.`:'All supply sectors are currently claimed.'}</p>
+  `
+
+  // Tab 2: Unit specs table
+  $('infoUnits').innerHTML=`
+    <table class="info-table">
+      <thead><tr><th>Unit</th><th class="num">Draw</th><th class="num">Total</th><th class="num">Time</th><th class="num">HP</th><th class="num">Speed</th><th class="num">Range</th><th class="num">Sight</th><th class="num">Dmg / Reload</th></tr></thead>
+      <tbody>
+        ${Object.values(TYPES).map(t=>`<tr>
+          <td><strong>${t.name}</strong></td>
+          <td class="num">-${t.drain}/s</td>
+          <td class="num">${t.cost}</td>
+          <td class="num">${t.seconds}s</td>
+          <td class="num">${t.hp}</td>
+          <td class="num">${t.speed?`${t.speed} m/s`:'Fixed'}</td>
+          <td class="num">${t.range}m</td>
+          <td class="num">${t.sight}m</td>
+          <td class="num">${t.damage} / ${t.reload}s</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+    <p style="font-size:12.5px;color:var(--dim);margin:0">Paved roads boost vehicle speed (+20% main roads like Dózsa György út &amp; Fő út, +13% tertiary, +7% streets). Flanking shots deal +13% side / +32% rear damage. Canceling a build refunds 50% of invested supply.</p>
+  `
+
+  // Tab 3: Villages & Map Points
+  const villageRows=BASES.map((b,i)=>{
+    const s=currState.sides[i]
+    const sectors=currState.points.filter(p=>!p.base&&p.owner===i).length
+    const pill=s.out?`<span class="pill warn">${s.reason||'Eliminated'}</span>`:`<span class="pill good">Standing</span>`
+    return `<tr><td><strong>${b.name}</strong>${i===team?' (You)':''}</td><td>${BONUS[i]}</td><td class="num">${sectors}</td><td>${pill}</td></tr>`
+  }).join('')
+
+  const pointRows=currState.points.map(p=>{
+    const owner=p.owner>=0?BASES[p.owner].name:'Neutral (White)'
+    const yieldTxt=p.base?`Factory (+${ECON.factoryIncome}/s if captured)`:`+${ECON.sectorIncome}/s · +${ECON.sectorStorage} cap · +1 line`
+    const elev=Math.round(height(p.x,p.z))
+    return `<tr><td>${p.name}</td><td>${p.owner>=0?owner:`<span class="pill neutral">${owner}</span>`}</td><td class="num">${elev}m</td><td>${yieldTxt}</td></tr>`
+  }).join('')
+
+  $('infoMap').innerHTML=`
+    <table class="info-table">
+      <thead><tr><th>Village</th><th>Specialty</th><th class="num">Sectors</th><th>Status</th></tr></thead>
+      <tbody>${villageRows}</tbody>
+    </table>
+    <table class="info-table">
+      <thead><tr><th>Map Point</th><th>Control</th><th class="num">Elev</th><th>Resource Value</th></tr></thead>
+      <tbody>${pointRows}</tbody>
+    </table>
+  `
 }
 
 // Interpolate snapshots between 10Hz ticks
@@ -844,16 +979,55 @@ $('copy').addEventListener('click',copyInvite)
 $('start').addEventListener('click',()=>{sfx.unlock();send({type:'start'})})
 $('leave').addEventListener('click',()=>resetToHome(true))
 
+function enableLightDismiss(dlg){
+  if('closedBy' in HTMLDialogElement.prototype)return
+  dlg.addEventListener('click',e=>{
+    if(e.target!==dlg)return
+    const r=dlg.getBoundingClientRect()
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dlg.close()
+  })
+}
+
 $('guide').addEventListener('click',()=>{
   $('quit').hidden=!seat
   $('manual').showModal()
 })
 $('manual').querySelector('.dismiss').addEventListener('click',()=>$('manual').close())
-if(!('closedBy' in HTMLDialogElement.prototype)){
-  $('manual').addEventListener('click',e=>{
-    if(e.target!==$('manual'))return
-    const r=$('manual').getBoundingClientRect()
-    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('manual').close()
+enableLightDismiss($('manual'))
+
+function openInfoModal(){
+  if(!currState||!seat)return
+  renderInfoModal()
+  if(!$('info').open)$('info').showModal()
+}
+$('econ').addEventListener('click',openInfoModal)
+$('econBtn').addEventListener('click',openInfoModal)
+$('info').querySelector('.dismiss').addEventListener('click',()=>$('info').close())
+enableLightDismiss($('info'))
+
+// Accessible tabs inside #info modal (selection follows focus + click + arrow keys)
+const infoTabs=[...$('info').querySelectorAll('[role="tab"]')]
+const infoPanels=[...$('info').querySelectorAll('[role="tabpanel"]')]
+function selectInfoTab(tab){
+  for(let i=0;i<infoTabs.length;i++){
+    const active=infoTabs[i]===tab
+    infoTabs[i].setAttribute('aria-selected',String(active))
+    infoTabs[i].toggleAttribute('focusgroupstart',active)
+    infoPanels[i].hidden=!active
+    if(active)infoPanels[i].setAttribute('tabindex','0')
+    else infoPanels[i].removeAttribute('tabindex')
+  }
+}
+for(const tab of infoTabs){
+  tab.addEventListener('click',()=>selectInfoTab(tab))
+  tab.addEventListener('keydown',e=>{
+    const idx=infoTabs.indexOf(tab)
+    if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+      e.preventDefault()
+      const next=infoTabs[(idx+(e.key==='ArrowRight'?1:-1)+infoTabs.length)%infoTabs.length]
+      selectInfoTab(next)
+      next.focus()
+    }
   })
 }
 $('quit').addEventListener('click',()=>resetToHome(true))
@@ -1113,7 +1287,10 @@ function isTyping(){
 
 window.addEventListener('keydown',e=>{
   if(isTyping())return
-  if($('manual').open||$('result').open)return
+  if($('manual').open||$('result').open||$('info').open){
+    if(e.code==='KeyI'&&$('info').open)$('info').close()
+    return
+  }
 
   if(screen==='battle'&&currState&&seat){
     if(e.code==='Tab'){
@@ -1162,6 +1339,10 @@ window.addEventListener('keydown',e=>{
     }
     if(e.code==='KeyH'&&selected.size){
       send({type:'stop',ids:[...selected]})
+      return
+    }
+    if(e.code==='KeyI'){
+      openInfoModal()
       return
     }
     if(e.code==='KeyB'&&seat.team===1&&!currState.sides[1].out&&currState.barrage<=0){

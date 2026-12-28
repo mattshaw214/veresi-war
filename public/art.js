@@ -21,7 +21,8 @@ const paths={
   map:'<path d="m2 5 7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17M15 5v17"/>',
   stop:'<rect x="5" y="5" width="14" height="14"/>',
   aim:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m3 3 4 4m14 14-4-4M3 21l4-4M21 3l-4 4"/>',
-  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>'
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+  chart:'<path d="M4 19h16M7 15v-4m5 4V7m5 8v-6"/>'
 }
 export function icon(name){
   return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths[name]+'</svg>'

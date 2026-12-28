@@ -1,5 +1,5 @@
 import {BASES,POINTS,SIZE,clamp,distance,height,lineOfSight,walkable,roadAt} from './public/world.js'
-import {TYPES,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN} from './public/rules.js'
+import {TYPES,ECON,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN} from './public/rules.js'
 import {pathTo,dry} from './navigation.mjs'
 
 const validPoint=m=>Number.isFinite(m.x)&&Number.isFinite(m.z)&&m.x>=0&&m.z>=0&&m.x<=SIZE&&m.z<=SIZE
@@ -25,8 +25,9 @@ export class Game{
     this.units=[]
     this.effects=[]
     this.sides=BASES.map((p,i)=>({
-      team:i,bot:bots.includes(i),cash:170,income:i===0?2.3:1.75,queue:[],out:false,
-      driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:''
+      team:i,bot:bots.includes(i),cash:ECON.startReserves,storage:ECON.baseStorage,
+      income:ECON.baseIncome[i],demand:0,drain:0,efficiency:1,capacity:ECON.baseCapacity[i],
+      queue:[],out:false,driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:''
     }))
     for(const [team,p] of BASES.entries()){
       const a=bearing(p,{x:3000,z:3000})
@@ -57,22 +58,22 @@ export class Game{
     if(!side||side.out||this.winner!==null||!m||typeof m!=='object')return false
     const ours=this.units.filter(u=>u.team===team&&u.hp>0)
     if(m.type==='build'){
-      if(typeof m.kind!=='string'||!Object.hasOwn(TYPES,m.kind)||side.queue.length>=4)return false
+      if(typeof m.kind!=='string'||!Object.hasOwn(TYPES,m.kind)||side.queue.length>=ECON.maxQueue)return false
       const t=TYPES[m.kind],fixed=m.kind==='gun'
-      if(side.cash<t.cost)return false
       if(ours.concat(side.queue).filter(u=>mobile(u)!==fixed).length>=(fixed?GUN_LIMIT:LIMIT))return false
       if(fixed){
         if(!validPoint(m)||!walkable(m.x,m.z)||!this.points.some(p=>p.owner===team&&inRange(p,m,BUILD_RADIUS)))return false
         if(ours.concat(side.queue).some(g=>g.kind==='gun'&&inRange(m,g,42)))return false
       }
-      side.cash-=t.cost
-      side.queue.push({kind:m.kind,left:t.seconds,...(fixed?{x:m.x,z:m.z}:{})})
+      side.queue.push({kind:m.kind,spent:0,cost:t.cost,drain:t.drain,left:t.seconds,...(fixed?{x:m.x,z:m.z}:{})})
+      this.refreshEconomy(side)
       return true
     }
     if(m.type==='cancel'){
       if(!Number.isInteger(m.index)||!side.queue[m.index])return false
       const [job]=side.queue.splice(m.index,1)
-      side.cash+=TYPES[job.kind].cost
+      side.cash=Math.min(side.storage,side.cash+job.spent*.5)
+      this.refreshEconomy(side)
       return true
     }
     if(m.type==='order'||m.type==='stop'){
@@ -114,21 +115,65 @@ export class Game{
     }
     return false
   }
+  refreshEconomy(side){
+    const team=side.team
+    const ownedSectors=this.points.filter(p=>!p.base&&p.owner===team).length
+    const extraFactories=this.points.filter((p,i)=>p.base&&i!==team&&p.owner===team).length
+    side.income=ECON.baseIncome[team]+ownedSectors*ECON.sectorIncome+extraFactories*ECON.factoryIncome
+    side.storage=ECON.baseStorage+ownedSectors*ECON.sectorStorage+extraFactories*ECON.factoryStorage
+    side.capacity=ECON.baseCapacity[team]+ownedSectors*ECON.sectorCapacity+extraFactories*ECON.factoryCapacity
+    side.cash=Math.min(side.storage,side.cash)
+    const active=side.queue.slice(0,side.capacity)
+    side.demand=active.reduce((sum,job)=>sum+job.drain,0)
+    if(!side.demand){
+      side.efficiency=1;side.drain=0
+    }else if(side.cash>0||side.demand<=side.income){
+      side.efficiency=1;side.drain=side.demand
+    }else{
+      side.efficiency=clamp(side.income/side.demand,0,1)
+      side.drain=side.income
+    }
+  }
   produce(side,dt){
     const team=side.team
-    side.income=(team===0?2.3:1.75)+.65*this.points.filter(p=>p.owner===team&&!p.base).length
-    side.cash=Math.min(999,side.cash+dt*side.income)
+    this.refreshEconomy(side)
     side.barrage=Math.max(0,side.barrage-dt)
-    const job=side.queue[0]
-    if(!job)return
-    job.left-=dt
-    if(job.left>0)return
-    side.queue.shift()
-    if(job.kind==='gun'){
-      this.spawn(team,job.kind,job.x,job.z)
+    const active=side.queue.slice(0,side.capacity)
+    if(!active.length){
+      side.cash=Math.min(side.storage,side.cash+side.income*dt)
+      side.efficiency=1;side.drain=0
+      return
+    }
+    const inflow=side.income*dt
+    const requested=side.demand*dt
+    if(requested<=inflow+side.cash){
+      side.efficiency=1
+      side.drain=side.demand
+      side.cash=clamp(side.cash+inflow-requested,0,side.storage)
     }else{
-      const p=BASES[team],a=this.uid*2.4
-      this.spawn(team,job.kind,p.x+Math.sin(a)*83,p.z+Math.cos(a)*83)
+      const available=inflow+side.cash
+      side.efficiency=clamp(available/requested,0,1)
+      side.drain=side.demand*side.efficiency
+      side.cash=0
+    }
+    const done=[]
+    for(const job of active){
+      job.spent=Math.min(job.cost,job.spent+job.drain*side.efficiency*dt)
+      const rate=job.drain*Math.max(.05,side.efficiency)
+      job.left=Math.max(0,(job.cost-job.spent)/rate)
+      if(job.spent>=job.cost-1e-6)done.push(job)
+    }
+    if(done.length){
+      side.queue=side.queue.filter(j=>!done.includes(j))
+      for(const job of done){
+        if(job.kind==='gun'){
+          this.spawn(team,job.kind,job.x,job.z)
+        }else{
+          const p=BASES[team],a=this.uid*2.4
+          this.spawn(team,job.kind,p.x+Math.sin(a)*83,p.z+Math.cos(a)*83)
+        }
+      }
+      this.refreshEconomy(side)
     }
   }
   fire(u,enemy){
@@ -254,20 +299,22 @@ export class Game{
     const heavies=ours.filter(u=>u.kind==='heavy')
     const visibleEnemies=this.units.filter(v=>v.team!==team&&v.hp>0&&this.sees(team,v))
 
-    // 1. Faction-aware production
-    if(s.queue.length<2&&s.cash>=55){
+    // 1. Faction-aware streaming production (Total Annihilation style: balance drain vs income + reserves)
+    const maxBotQueue=Math.min(s.capacity+1,6)
+    const canSustain=s.demand<s.income*1.12||s.cash>s.storage*.45
+    if(s.queue.length<maxBotQueue&&canSustain&&s.efficiency>=.75){
       const wantGuns=team===0?(ours.length>=8?2:1):1
       const wantScouts=team===2?2:1
       const heavyRatio=team===0?.28:team===2?.35:.32
       let kind=null
-      if(ours.length>=5&&guns.length+queuedGuns<wantGuns&&s.cash>=TYPES.gun.cost){
+      if(ours.length>=5&&guns.length+queuedGuns<wantGuns){
         const site=this.gunSite(team,base)
         if(site)this.command(team,{type:'build',kind:'gun',x:site.x,z:site.z})
-      }else if(scouts.length+s.queue.filter(q=>q.kind==='scout').length<wantScouts&&ours.length<LIMIT){
+      }else if(scouts.length+s.queue.filter(q=>q.kind==='scout').length<wantScouts&&ours.length+s.queue.filter(mobile).length<LIMIT){
         kind='scout'
-      }else if((team!==0||ours.length>=6)&&heavies.length/Math.max(1,ours.length)<heavyRatio&&s.cash>=TYPES.heavy.cost){
+      }else if((team!==0||ours.length>=6)&&heavies.length/Math.max(1,ours.length)<heavyRatio){
         kind='heavy'
-      }else if(s.cash>=TYPES.tank.cost){
+      }else{
         kind='tank'
       }
       if(kind)this.command(team,{type:'build',kind})
@@ -364,19 +411,19 @@ export class Game{
     }
     if(!goal)return
 
-    // 6. Rally & wave grouping: hold newly spawned units near rally point until a group forms
+    // 6. Rally & wave grouping: hold newly spawned units near rally point until a decisive wave forms
     const towardGoal=bearing(base,goal)
     const rally=dry(base.x+Math.sin(towardGoal)*240,base.z+Math.cos(towardGoal)*240)||base
-    const atBase=combat.filter(u=>inRange(base,u,460)&&!u.goal)
-    const waveSize=3
-    const activeAttackers=combat.filter(u=>!inRange(base,u,460)||(u.goal&&distance(u.goal,goal)<180))
+    const atBase=combat.filter(u=>inRange(base,u,480)&&!u.goal)
+    const waveSize=combat.length>=9?5:combat.length>=6?4:3
+    const activeAttackers=combat.filter(u=>!inRange(base,u,480)||(u.goal&&distance(u.goal,goal)<180))
 
-    // Leave 1 home guard at base once healthy
-    const guards=new Set(combat.length>=4?combat.filter(u=>inRange(base,u,520)).slice(0,1).map(u=>u.id):[])
+    // Leave 1 home guard at base once healthy (commit all when near unit cap to finish matches)
+    const guards=new Set(combat.length>=4&&combat.length<11?combat.filter(u=>inRange(base,u,520)).slice(0,1).map(u=>u.id):[])
     const readyAtBase=atBase.filter(u=>!guards.has(u.id))
 
-    if(readyAtBase.length>=waveSize||(activeAttackers.length===0&&combat.length-guards.size>=3)){
-      const wave=readyAtBase.length?readyAtBase:combat.filter(u=>!guards.has(u.id))
+    if(readyAtBase.length>=waveSize||(activeAttackers.length===0&&combat.length-guards.size>=3)||combat.length>=11){
+      const wave=combat.length>=11?combat:readyAtBase.length?readyAtBase:combat.filter(u=>!guards.has(u.id))
       if(wave.length)this.command(team,{type:'order',ids:wave.map(u=>u.id),x:goal.x,z:goal.z})
     }else if(readyAtBase.length){
       const needRally=readyAtBase.filter(u=>!inRange(rally,u,130))
@@ -424,7 +471,12 @@ export class Game{
     const effects=this.effects.filter(e=>e.team===team||e.type==='warning'||s.out||
       visible.some(v=>inRange(v,e,150)||inRange(v,{x:e.tx,z:e.tz},150)))
     return {time:round(this.time),winner:this.winner,points:this.points,driving:s.driving,
-      supply:Math.floor(s.cash),income:round(s.income),queue:s.queue,barrage:s.barrage,
+      supply:Math.floor(s.cash),storage:s.storage,income:round(s.income),
+      demand:round(s.demand),drain:round(s.drain),efficiency:round(s.efficiency),capacity:s.capacity,
+      queue:s.queue.map((q,i)=>({
+        kind:q.kind,spent:Math.round(q.spent),cost:q.cost,drain:q.drain,left:round(q.left),active:i<s.capacity,
+        ...(q.x!=null?{x:q.x,z:q.z}:{})
+      })),barrage:s.barrage,
       sides:this.sides.map(({bot,out,reason})=>({bot,out,reason})),effects,
       units:visible.map(u=>({
         id:u.id,x:round(u.x),z:round(u.z),team:u.team,kind:u.kind,yaw:u.yaw,turret:u.turret,

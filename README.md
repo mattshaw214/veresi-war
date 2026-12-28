@@ -34,8 +34,9 @@ Requires **Node.js 22+**.
 ## Villages & rules
 
 - **Victory:** Last village standing wins. A village is eliminated immediately if its factory is held uncontested by an enemy for **18 seconds**, **or** all of its mobile vehicles (tanks and scouts) are destroyed.
-- **Supply sectors:** Hold any of the 6 neutral sectors (Revetek, Hegyek, Öreghegy, Margita, Ivacs, Bódis-hegy) uncontested for **7 seconds** to earn `+0.65` supply/second.
-- **Veresegyház:** Higher factory production (`2.30/s` base vs `1.75/s`).
+- **Streaming economy (Total Annihilation style):** Factories stream supply continuously against your active parallel build lines. If active build draw exceeds income, reserves cover the difference; if reserves reach 0, production scales down proportionally (`income / demand`) rather than stopping.
+- **Supply sectors:** The 6 neutral white sectors (Revetek, Hegyek, Öreghegy, Margita, Ivacs, Bódis-hegy) yield nothing until held uncontested for **7 seconds**; each captured sector adds **`+35/s` income**, **`+250` reserve storage**, and **`+1` parallel build line**. Capturing an enemy factory adds **`+70/s`**, **`+500` storage**, and **`+2` build lines**.
+- **Veresegyház:** Higher factory production (`115/s` base income & `3` parallel build lines vs `85/s` & `2` lines).
 - **Erdőkertes:** Area artillery barrage (`B`) with a 3-second warning ring and 70-second cooldown.
 - **Szada:** Extended spotting range, amplified on high ground (such as the Margita and Bódis-hegy ridge).
 
@@ -48,6 +49,7 @@ Requires **Node.js 22+**.
 - **H:** Hold position
 - **Scroll wheel:** Zoom toward cursor
 - **Middle-drag** or **Space + left-drag:** Pan map
+- **I** or click the **supply bar / Logistics**: Open tabbed Logistics & Intel pages (live economy breakdown, unit specs, map & points)
 - **B:** Target artillery barrage (Erdőkertes)
 - **Tab** or **Double-click a tank:** Take direct third-person control
 

@@ -287,7 +287,7 @@ export class MapView{
   drawPointRings(ctx,state,now){
     for(let i=0;i<state.points.length;i++){
       const p=state.points[i]
-      const col=p.owner>=0?TEAM_FILL[p.owner]:'#e5d5a7'
+      const col=p.owner>=0?TEAM_FILL[p.owner]:'#f7f5ed'
       ctx.save()
       ctx.beginPath()
       ctx.arc(p.x,p.z,CAP_RADIUS,0,Math.PI*2)
@@ -553,7 +553,7 @@ export class MapView{
 
   drawSectorBadge(ctx,x,y,name,owner,progress){
     ctx.save()
-    const col=owner>=0?TEAM_FILL[owner]:'#cfc49f'
+    const col=owner>=0?TEAM_FILL[owner]:'#f8f6ee'
     ctx.translate(x,y)
     ctx.rotate(Math.PI/4)
     ctx.fillStyle='rgba(18,28,24,0.85)'
@@ -784,7 +784,7 @@ export class MapView{
       const px=p.x*s,pz=p.z*s
       ctx.beginPath()
       ctx.arc(px,pz,p.base?8:5,0,Math.PI*2)
-      ctx.fillStyle=p.owner>=0?TEAM_FILL[p.owner]:'#e5d7ac'
+      ctx.fillStyle=p.owner>=0?TEAM_FILL[p.owner]:'#f8f6ee'
       ctx.fill()
       ctx.strokeStyle='#16201c'
       ctx.lineWidth=2
