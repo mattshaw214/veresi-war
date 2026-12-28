@@ -1183,6 +1183,11 @@ function renderDriveLabels(labels,state){
       if(!p)continue
       text=`${p.name} · ${Math.round(item.distance)}m`
       color=p.owner>=0?TEAM_COLOR[p.owner]:'#e5c27b'
+    }else if(typeof item.id==='string'&&item.id.startsWith('k')){
+      const tok=(state.pickups||[]).find(t=>t.id===Number(item.id.slice(1)))
+      if(!tok)continue
+      text=`${tok.kind==='bomb'?'BOMB':'DRONE'} · ${Math.round(item.distance)}m`
+      color=tok.kind==='bomb'?'#ffae2b':'#47ddff'
     }else{
       const u=state.units.find(v=>v.id===item.id)
       if(!u)continue

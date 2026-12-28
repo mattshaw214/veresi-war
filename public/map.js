@@ -911,13 +911,20 @@ export class MapView{
       const isBomb=tok.kind==='bomb'
       ctx.save()
       ctx.translate(pos.x,pos.y)
+      ctx.save()
       ctx.rotate(Math.PI/4)
       ctx.fillStyle=isBomb?'#ffae2b':'#47ddff'
       ctx.strokeStyle='#151f1b'
-      ctx.lineWidth=1.8
-      const r=5.5+pulse*1.2
+      ctx.lineWidth=2
+      const r=7.5+pulse*1.2
       ctx.fillRect(-r,-r,r*2,r*2)
       ctx.strokeRect(-r,-r,r*2,r*2)
+      ctx.restore()
+      ctx.font='800 10px Barlow, sans-serif'
+      ctx.textAlign='center'
+      ctx.textBaseline='middle'
+      ctx.fillStyle='#131c18'
+      ctx.fillText(isBomb?'B':'D',0,0.5)
       ctx.restore()
     }
     for(const d of state.drones||[]){
@@ -1015,15 +1022,23 @@ export class MapView{
     // Visible pickup tokens on radar
     for(const tok of state.pickups||[]){
       const tx=rx(tok.x),tz=rz(tok.z)
-      if(tx<-12||tz<-12||tx>w+12||tz>h+12)continue
+      if(tx<-14||tz<-14||tx>w+14||tz>h+14)continue
+      const isBomb=tok.kind==='bomb'
       ctx.save()
       ctx.translate(tx,tz)
+      ctx.save()
       ctx.rotate(Math.PI/4)
-      ctx.fillStyle=tok.kind==='bomb'?'#ffae2b':'#47ddff'
+      ctx.fillStyle=isBomb?'#ffae2b':'#47ddff'
       ctx.strokeStyle='#111a16'
-      ctx.lineWidth=2
-      ctx.fillRect(-5,-5,10,10)
-      ctx.strokeRect(-5,-5,10,10)
+      ctx.lineWidth=2.2
+      ctx.fillRect(-7,-7,14,14)
+      ctx.strokeRect(-7,-7,14,14)
+      ctx.restore()
+      ctx.font='800 11px Barlow, sans-serif'
+      ctx.textAlign='center'
+      ctx.textBaseline='middle'
+      ctx.fillStyle='#111a16'
+      ctx.fillText(isBomb?'B':'D',0,0.5)
       ctx.restore()
     }
 

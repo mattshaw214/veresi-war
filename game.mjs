@@ -52,8 +52,14 @@ export class Game{
         this.spawn(team,kind,p.x+Math.sin(a+off)*127,p.z+Math.cos(a+off)*127)
       }
     }
-    for(let i=0;i<PICKUP.bombCount;i++)this.spawnPickup('bomb')
-    for(let i=0;i<PICKUP.droneCount;i++)this.spawnPickup('drone')
+    // Place 1 bomb and 1 drone along each village's approach road (290–520m out),
+    // then distribute the remaining pickups across the contested battlefield.
+    for(const b of BASES){
+      this.spawnPickupNear('bomb',b,290,520)
+      this.spawnPickupNear('drone',b,290,520)
+    }
+    while(this.pickups.filter(p=>p.kind==='bomb').length<PICKUP.bombCount)this.spawnPickup('bomb')
+    while(this.pickups.filter(p=>p.kind==='drone').length<PICKUP.droneCount)this.spawnPickup('drone')
   }
   isAlly(a,b){
     return a>=0&&b>=0&&this.groups[a]===this.groups[b]
@@ -75,6 +81,28 @@ export class Game{
   pickupRand(){
     this.pickupSeed=(Math.imul(1664525,this.pickupSeed)+1013904223)>>>0
     return this.pickupSeed/4294967296
+  }
+  spawnPickupNear(kind,anchor,minR,maxR){
+    const toward=bearing(anchor,{x:3000,z:3000})
+    const tryRing=(minSpace,attempts)=>{
+      for(let k=0;k<attempts;k++){
+        const ang=toward+(this.pickupRand()-0.5)*2.1
+        const r=minR+this.pickupRand()*(maxR-minR)
+        const x=anchor.x+Math.sin(ang)*r
+        const z=anchor.z+Math.cos(ang)*r
+        if(x<120||z<120||x>SIZE-120||z>SIZE-120)continue
+        if(!walkable(x,z,this.ruined)||houseIndexAt(x,z,this.ruined,4)>=0)continue
+        const p={x,z}
+        if(BASES.some(b=>inRange(b,p,PICKUP.baseClearance)))continue
+        if(this.pickups.some(t=>inRange(t,p,minSpace)))continue
+        if(!lineOfSight(anchor,p,20,this.ruined))continue
+        const tok={id:++this.uid,kind,x:round(x),z:round(z)}
+        this.pickups.push(tok)
+        return tok
+      }
+      return null
+    }
+    return tryRing(PICKUP.minSpacing,160)||tryRing(140,100)||this.spawnPickup(kind)
   }
   spawnPickup(kind){
     const margin=120

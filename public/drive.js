@@ -277,15 +277,15 @@ export class Drive {
     this.pickups=new Map()
     this.drones=new Map()
     this.pickupAssets={
-      coreGeo:new T.OctahedronGeometry(1.75,0),
-      ringGeo:new T.TorusGeometry(2.65,0.22,8,24),
-      beamGeo:new T.CylinderGeometry(0.16,0.95,14,10,1,true),
-      bombMat:new T.MeshStandardMaterial({color:0xffb830,emissive:0xd95810,emissiveIntensity:0.85,roughness:0.3,metalness:0.45}),
-      bombRingMat:new T.MeshBasicMaterial({color:0xffe478,transparent:true,opacity:0.88}),
-      bombBeamMat:new T.MeshBasicMaterial({color:0xff9d2e,transparent:true,opacity:0.18,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending}),
-      droneMat:new T.MeshStandardMaterial({color:0x4ce2ff,emissive:0x1088b8,emissiveIntensity:0.85,roughness:0.25,metalness:0.5}),
-      droneRingMat:new T.MeshBasicMaterial({color:0xa8f5ff,transparent:true,opacity:0.88}),
-      droneBeamMat:new T.MeshBasicMaterial({color:0x49d4ff,transparent:true,opacity:0.18,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending})
+      coreGeo:new T.OctahedronGeometry(2.5,0),
+      ringGeo:new T.TorusGeometry(3.8,0.32,8,28),
+      beamGeo:new T.CylinderGeometry(0.32,1.65,38,12,1,true),
+      bombMat:new T.MeshStandardMaterial({color:0xffc13b,emissive:0xe86210,emissiveIntensity:1.1,roughness:0.25,metalness:0.4}),
+      bombRingMat:new T.MeshBasicMaterial({color:0xfff094,transparent:true,opacity:0.95}),
+      bombBeamMat:new T.MeshBasicMaterial({color:0xffa834,transparent:true,opacity:0.34,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending}),
+      droneMat:new T.MeshStandardMaterial({color:0x5ce8ff,emissive:0x149ad0,emissiveIntensity:1.1,roughness:0.2,metalness:0.45}),
+      droneRingMat:new T.MeshBasicMaterial({color:0xc4faff,transparent:true,opacity:0.95}),
+      droneBeamMat:new T.MeshBasicMaterial({color:0x4ce0ff,transparent:true,opacity:0.34,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending})
     }
     this.droneAssets={
       bodyGeo:new T.BoxGeometry(1.5,0.45,2.4),
@@ -377,15 +377,15 @@ export class Drive {
         const ring=new T.Mesh(this.pickupAssets.ringGeo,isBomb?this.pickupAssets.bombRingMat:this.pickupAssets.droneRingMat)
         ring.rotation.x=Math.PI/2
         const beam=new T.Mesh(this.pickupAssets.beamGeo,isBomb?this.pickupAssets.bombBeamMat:this.pickupAssets.droneBeamMat)
-        beam.position.y=6.5
+        beam.position.y=18.5
         g.add(core,ring,beam)
         g.userData={core,ring}
         this.scene.add(g)
         this.pickups.set(tok.id,g)
       }
       const gy=surfaceHeight(tok.x,tok.z,state.craters)
-      const bob=Math.sin(state.time*3.2+tok.id)*0.65
-      g.position.set(tok.x,gy+2.8+bob,tok.z)
+      const bob=Math.sin(state.time*3.2+tok.id)*0.85
+      g.position.set(tok.x,gy+3.4+bob,tok.z)
       g.userData.core.rotation.y=state.time*2.1+tok.id
       g.userData.core.rotation.x=state.time*0.9
       g.userData.ring.rotation.z=-state.time*2.6
@@ -499,6 +499,10 @@ export class Drive {
       const d=Math.sqrt(sqDist(focus,v))
       if(d<1600)project(v,'p'+i,16.3,d)
     })
+    for(const tok of state.pickups||[]) {
+      const d=Math.sqrt(sqDist(focus,tok))
+      if(d<950)project(tok,'k'+tok.id,10.5,d)
+    }
     // Compute exact projected 3D ballistic impact point matching server traceManualShot()
     this.lastImpact=!myDrone&&u?this.computeImpact(state,u,pitch,camera):null
     this.effects.finish(state)

@@ -20,8 +20,8 @@ export const ECON={
 export const LIMIT=14, GUN_LIMIT=6, BUILD_RADIUS=460, CAP_RADIUS=135, AOE=160, COOLDOWN=70
 
 export const PICKUP={
-  bombCount:6,
-  droneCount:4,
+  bombCount:9,
+  droneCount:6,
   collectRadius:18,
   respawn:22,
   minSpacing:250,
