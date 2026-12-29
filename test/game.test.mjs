@@ -277,7 +277,9 @@ test('Star Fox bomb damages enemies and buildings, enforces cooldown, and spares
   place(ally,3030,3000)
   place(enemy,3040,3000)
   place(enemyHeavy,3085,3000) // inside 90m radius
+  const combat=u=>u.hp+(u.shield||0)
   const selfHp=driver.hp, allyHp=ally.hp, enemyHp=enemy.hp, heavyHp=enemyHeavy.hp
+  const enemyCombat=combat(enemy), heavyCombat=combat(enemyHeavy)
 
   assert.ok(g.command(0,{type:'drive',id:driver.id}))
   g.sides[0].bombs=2
@@ -285,9 +287,9 @@ test('Star Fox bomb damages enemies and buildings, enforces cooldown, and spares
   assert.equal(g.sides[0].bombs,1)
   assert.equal(driver.hp,selfHp,'detonating tank takes no damage')
   assert.equal(ally.hp,allyHp,'co-op ally takes no damage')
-  assert.ok(enemy.hp<enemyHp,'enemy inside blast takes heavy damage')
-  assert.ok(enemyHeavy.hp<heavyHp,'enemy near rim takes falloff damage')
-  assert.ok(enemyHp-enemy.hp>heavyHp-enemyHeavy.hp,'damage falls off with distance')
+  assert.ok(combat(enemy)<enemyCombat,'enemy inside blast takes heavy damage')
+  assert.ok(combat(enemyHeavy)<heavyCombat,'enemy near rim takes falloff damage')
+  assert.ok(enemyCombat-combat(enemy)>heavyCombat-combat(enemyHeavy),'damage falls off with distance')
   assert.ok(g.effects.some(e=>e.type==='boom'&&e.team===0),'emits boom effect')
   assert.ok(g.craters.length>0,'adds blast crater')
 
@@ -488,4 +490,65 @@ test('Dragon Bunny has low HP, high speed, limited flutter flight, bazooka, and 
   const hpBeforeAuto=closeFoe.hp
   play(g,0.6)
   assert.ok(closeFoe.hp<hpBeforeAuto,'autonomous Dragon Bunny breathes fire on close enemies')
+})
+
+test('medium and heavy tanks spawn with shields, scouts and bunkers do not',()=>{
+  const g=new Game()
+  const medium=g.units.find(u=>u.kind==='tank')
+  const scout=g.units.find(u=>u.kind==='scout')
+  const heavy=g.spawn(0,'heavy',BASES[0].x+40,BASES[0].z)
+  const gun=g.spawn(0,'gun',BASES[0].x+80,BASES[0].z)
+  assert.equal(medium.maxShield,45)
+  assert.equal(medium.shield,45)
+  assert.equal(heavy.maxShield,80)
+  assert.equal(heavy.shield,80)
+  assert.equal(scout.maxShield,0)
+  assert.equal(scout.shield,0)
+  assert.equal(gun.maxShield,0)
+  assert.equal(gun.shield,0)
+  const snap=g.snapshot(0).units.find(u=>u.id===medium.id)
+  assert.equal(snap.shield,45)
+  assert.equal(snap.maxShield,45)
+})
+
+test('shields absorb damage first, then regenerate after a quiet delay',()=>{
+  const g=new Game()
+  const medium=g.units.find(u=>u.kind==='tank'&&u.team===0)
+  const scout=g.units.find(u=>u.kind==='scout'&&u.team===0)
+  g.hurt(medium,20)
+  assert.equal(medium.shield,25)
+  assert.equal(medium.hp,medium.maxHp)
+  g.hurt(medium,45)
+  assert.equal(medium.shield,0)
+  assert.equal(medium.hp,medium.maxHp-20)
+  g.hurt(scout,16)
+  assert.equal(scout.hp,scout.maxHp-16)
+  play(g,3.5)
+  assert.equal(medium.shield,0)
+  play(g,1.2)
+  assert.ok(medium.shield>0,'shield regenerates after the quiet delay')
+  assert.ok(medium.shield<=45)
+})
+
+test('ally map markers are shared with co-op partners and hidden from enemies',()=>{
+  const g=new Game([],0,[0,0,1])
+  assert.ok(g.command(0,{type:'mark',kind:'rally',x:2400,z:2600}))
+  assert.ok(g.command(0,{type:'mark',kind:'danger',x:3100,z:2800}))
+  assert.ok(g.command(1,{type:'mark',kind:'meet',x:2200,z:2100}))
+  assert.equal(g.command(0,{type:'mark',kind:'flag',x:2000,z:2000}),false)
+  assert.equal(g.command(0,{type:'mark',kind:'rally',x:-10,z:2000}),false)
+  const own=g.snapshot(0).markers
+  const ally=g.snapshot(1).markers
+  const foe=g.snapshot(2).markers
+  assert.equal(own.length,3)
+  assert.equal(ally.length,3)
+  assert.equal(foe.length,0)
+  assert.ok(own.some(m=>m.kind==='rally'&&m.team===0))
+  assert.ok(ally.some(m=>m.kind==='meet'&&m.team===1))
+  const rally=own.find(m=>m.kind==='rally')
+  assert.ok(g.command(1,{type:'unmark',id:rally.id}),'ally can clear a shared marker')
+  assert.equal(g.snapshot(0).markers.length,2)
+  assert.equal(g.command(2,{type:'unmark',id:own.find(m=>m.kind==='danger').id}),false)
+  for(let i=0;i<12;i++)g.command(0,{type:'mark',kind:'meet',x:1800+i*20,z:1900})
+  assert.equal(g.markers.filter(m=>m.team===0).length,8)
 })

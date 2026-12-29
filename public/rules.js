@@ -11,7 +11,7 @@ export const TYPES={
     strengths:'Balanced firepower, armor & street mobility',
     description:'Reliable main battle tank built for village street fighting and open-field pushes. Solid armor and a punchy cannon make it the backbone of any assault.',
     abilities:['Captures sectors & factories','Flanking damage (+32% rear)','Demolishes buildings'],
-    cost:1040,seconds:16,drain:65,hp:145,speed:20,range:540,sight:810,reload:3.3,damage:29
+    cost:1040,seconds:16,drain:65,hp:145,shield:45,speed:20,range:540,sight:810,reload:3.3,damage:29
   },
   scout:{
     name:'Scout',
@@ -21,7 +21,7 @@ export const TYPES={
     strengths:'Highest ground speed & long-range optics',
     description:'Light armored recon car that races along main roads to clear fog of war, claim neutral white supply points early, and spot enemy armies for allies.',
     abilities:['Long-range optics (1190m)','Fastest ground unit','Captures sectors & factories'],
-    cost:600,seconds:10,drain:60,hp:90,speed:26,range:410,sight:1190,reload:2.5,damage:16
+    cost:600,seconds:10,drain:60,hp:90,shield:0,speed:26,range:410,sight:1190,reload:2.5,damage:16
   },
   heavy:{
     name:'Heavy tank',
@@ -31,7 +31,7 @@ export const TYPES={
     strengths:'Thickest armor & devastating siege cannon',
     description:'Heavily plated assault tank carrying a high-velocity cannon. Slow on hills, but breaks fortified gun lines, shatters buildings, and anchors pushes.',
     abilities:['Heavy armor (230 HP)','High-explosive siege rounds','Captures sectors & factories'],
-    cost:2000,seconds:25,drain:80,hp:230,speed:14,range:610,sight:720,reload:4.7,damage:48
+    cost:2000,seconds:25,drain:80,hp:230,shield:80,speed:14,range:610,sight:720,reload:4.7,damage:48
   },
   gun:{
     name:'Gun bunker',
@@ -42,7 +42,7 @@ export const TYPES={
     description:'Sandbagged fixed artillery turret placed around owned factories and sectors. Locks down approaches and fires upward at low-flying helicopters.',
     abilities:['Longest range (640m)','Anti-air capable','Placed near owned points'],
     fixed:true,
-    cost:780,seconds:12,drain:65,hp:190,speed:0,range:640,sight:830,reload:3.5,damage:32
+    cost:780,seconds:12,drain:65,hp:190,shield:0,speed:0,range:640,sight:830,reload:3.5,damage:32
   },
   heli:{
     name:'Vietnam Gunship',
@@ -57,7 +57,7 @@ export const TYPES={
     cruiseAlt:18,
     minAlt:8,
     maxAlt:65,
-    cost:1680,seconds:21,drain:80,hp:120,speed:32,range:460,sight:1050,reload:0.45,damage:5,
+    cost:1680,seconds:21,drain:80,hp:120,shield:0,speed:32,range:460,sight:1050,reload:0.45,damage:5,
     altDamage:34,altReload:6.5,altRange:520,altSplash:24
   },
   dragonbunny:{
@@ -73,7 +73,7 @@ export const TYPES={
     cruiseAlt:4,
     minAlt:0,
     maxAlt:26,
-    cost:1440,seconds:18,drain:80,hp:78,speed:35,range:480,sight:960,reload:2.8,damage:38,splash:18,
+    cost:1440,seconds:18,drain:80,hp:78,shield:0,speed:35,range:480,sight:960,reload:2.8,damage:38,splash:18,
     flameDamage:15,flameReload:0.35,flameRange:105
   }
 }
@@ -92,6 +92,8 @@ export function validLoadout(list){
   return hasGroundMobile
 }
 
+export const SHIELD={delay:4,regen:8}
+export const MARK={cap:8,kinds:['rally','danger','meet']}
 export const ECON={
   startReserves:1000,
   baseStorage:1500,
