@@ -774,6 +774,7 @@ function updateHomeView(){
   $('home').hidden=inBattle||inArmory
   $('armory').hidden=!inArmory
   if(!inBattle){
+    $('topHud').hidden=true
     $('command').hidden=true
     $('wheel').hidden=true
     $('world').hidden=true
@@ -892,6 +893,8 @@ function syncModeVisibility(){
   const flying=!!currState?.flying&&!observing
   const curDriven=drivenUnit()
   const isSpyHouse=!observing&&!flying&&!!(curDriven&&TYPES[curDriven.kind]?.spy&&curDriven.spy)
+  $('topHud').hidden=false
+  $('topHud').classList.toggle('in3d',in3D)
   $('command').hidden=in3D
   $('map').hidden=in3D
   $('wheel').hidden=!in3D
@@ -1219,21 +1222,39 @@ function updateHUD(){
   $('status').textContent=mySide.out
     ?`Eliminated · ${mySide.reason}`
     :`${sectors} ${sectors===1?'sector':'sectors'} · ${mobiles.length} ${mobiles.length===1?'vehicle':'vehicles'}`
+  // Total Annihilation classic streaming budget bar (visible in both Map and 3D FPS)
+  $('taIn').textContent=`+${Math.round(income)}`
+  $('taOut').textContent=`-${Math.round(demand)}`
   $('funds').textContent=`${currState.supply.toLocaleString()} / ${storage.toLocaleString()}`
+  $('maxCap').textContent=storage.toLocaleString()
+  const barEl=$('reserveBar')
+  barEl.max=Math.max(1,storage)
+  barEl.value=clamp(currState.supply,0,storage)
+  barEl.classList.toggle('stall',stalled)
+  barEl.classList.toggle('low',!stalled&&net<0&&pct<25)
+  barEl.classList.toggle('drain',!stalled&&net<0&&pct>=25)
   const flowEl=$('flow')
   flowEl.className=stalled?'stall':net<0?'neg':'pos'
   flowEl.textContent=stalled
-    ?`STALL (${Math.round(eff*100)}%)`
+    ?`STALL ${Math.round(eff*100)}%`
     :`${net>=0?'+':''}${net}/s`
-  const fillEl=$('reserveFill')
-  fillEl.style.width=`${pct.toFixed(1)}%`
-  const trackEl=fillEl.parentElement
-  trackEl.classList.toggle('stall',stalled)
-  trackEl.classList.toggle('low',!stalled&&pct<25)
-  $('rates').textContent=`+${Math.round(income)}/s · -${Math.round(demand)}/s · ${activeLines}/${cap} lines`
   const effEl=$('effBadge')
-  effEl.classList.toggle('warn',stalled)
-  effEl.textContent=stalled?`${Math.round(eff*100)}% spd`:(demand>0?'100%':'Idle')
+  effEl.classList.toggle('warn',stalled||(net<0&&pct<25))
+  if(stalled){
+    effEl.textContent=`Build speed ${Math.round(eff*100)}%`
+  }else if(net<0){
+    const secsLeft=Math.max(1,Math.ceil(currState.supply/Math.max(1,demand-income)))
+    effEl.textContent=`Empty in ${secsLeft}s`
+  }else if(currState.supply>=storage-1){
+    effEl.textContent=demand>0?'Storage full · 100%':'Storage full'
+  }else if(net>0){
+    const secsFull=Math.max(1,Math.ceil((storage-currState.supply)/net))
+    effEl.textContent=`Full in ${secsFull}s`
+  }else{
+    effEl.textContent='Balanced · 100%'
+  }
+  $('topLines').textContent=`${activeLines}/${cap} lines`
+  $('topProd').hidden=!!mySide.out
   $('elapsed').textContent=fmtTime(currState.time)
 
   // Objective / warning banner
@@ -1357,17 +1378,20 @@ function updateHUD(){
     }
   }
 
-  // Queue buttons with live build progress bars
+  // Queue buttons with live build progress bars (synced in both Factory panel & persistent top-left strip)
   const qEl=$('queue')
+  const topQEl=$('topQueue')
   const qKey=currState.queue.map(q=>`${q.kind}:${Math.round((q.spent/q.cost)*100)}:${Math.ceil(q.left)}:${q.active?1:0}`).join('|')+'|'+Math.round(eff*100)
   if(qEl.dataset.key!==qKey){
     qEl.dataset.key=qKey
-    qEl.innerHTML=currState.queue.map((q,i)=>{
+    const itemsHtml=currState.queue.map((q,i)=>{
       const pctDone=clamp(Math.round((q.spent/q.cost)*100),0,100)
       const cls=q.active?(stalled?'active stalled':'active'):'waiting'
       const tag=q.active?`${Math.ceil(q.left)}s`:'Wait'
       return `<button type="button" class="${cls}" style="--p:${pctDone}%" data-cancel="${i}" title="Click to cancel ${TYPES[q.kind].name} (${pctDone}% built, -${q.drain}/s)">${vehicle(q.kind)}<span>${tag}</span></button>`
     }).join('')
+    qEl.innerHTML=itemsHtml
+    topQEl.innerHTML=itemsHtml||'<span class="top-idle">No units queued</span>'
   }
 
   if($('info').open)renderInfoModal()
@@ -2121,6 +2145,12 @@ $('builds').addEventListener('click',e=>{
 })
 
 $('queue').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-cancel]')
+  if(!btn)return
+  send({type:'cancel',index:Number(btn.dataset.cancel)})
+})
+
+$('topQueue').addEventListener('click',e=>{
   const btn=e.target.closest('[data-cancel]')
   if(!btn)return
   send({type:'cancel',index:Number(btn.dataset.cancel)})

@@ -74,4 +74,8 @@ test('mapped forests carry a dense tree canopy at the real wood locations',()=>{
     assert.ok(avg>=16,`${name} trees should be full-crowned, average size ${avg.toFixed(1)}`)
   }
   assert.equal(inWood(BASES[0].x,BASES[0].z),false)
+  // Dense mapped woods block ground-level line of sight beyond 42m, while close range and high altitude stay clear
+  assert.equal(lineOfSight({x:4920,z:3200},{x:5080,z:3200},0),false,'160m of dense forest blocks ground LOS')
+  assert.equal(lineOfSight({x:4990,z:3200},{x:5020,z:3200},0),true,'close-quarters 30m inside woods stays visible')
+  assert.equal(lineOfSight({x:4920,z:3200},{x:5080,z:3200},28,null,28),true,'high-altitude aircraft see above forest canopy')
 })

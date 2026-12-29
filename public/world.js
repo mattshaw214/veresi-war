@@ -14,7 +14,7 @@ export function height(x,z){
 
 // Bake four-metre collision & road-tier grids, shared by 2D command map, A* routing, and 3D driving.
 // mask: 0 = open, 1 = water, 2 = house (~7.5m roof), 3 = civic/industrial/church/factory (~11.5m roof)
-const N=SIZE/4,mask=new Uint8Array(N*N),roads=new Uint8Array(N*N)
+const N=SIZE/4,mask=new Uint8Array(N*N),roads=new Uint8Array(N*N),forest=new Uint8Array(N*N)
 const houseAtCell=new Int16Array(N*N).fill(-1)
 // Spatial index of buildings (32m cells) for fast shot raycasts & blast queries
 const H_CELL=32,H_N=Math.ceil(SIZE/H_CELL)
@@ -98,6 +98,10 @@ export function walkable(x,z,ruined=null){
 export function roadAt(x,z){
   if(x<0||z<0||x>=SIZE||z>=SIZE)return 0
   return roads[(z>>2)*N+(x>>2)]
+}
+export function inWoodsAt(x,z){
+  if(x<0||z<0||x>=SIZE||z>=SIZE)return false
+  return forest[(z>>2)*N+(x>>2)]>0
 }
 export function obstacleAt(x,z,ruined=null){
   if(x<0||z<0||x>=SIZE||z>=SIZE)return 0
@@ -188,7 +192,7 @@ for(const [tier,path] of terrain.roads){
   }
 }
 
-// 3. Rasterize lakes/water (always impassable)
+// 3. Rasterize lakes/water (always impassable) & mapped woods (conceals ground vision)
 for(const path of terrain.water){
   for(let row=0;row<N;row++){
     const z=row*4+2, xs=[]
@@ -203,15 +207,44 @@ for(const path of terrain.water){
     }
   }
 }
+for(const path of terrain.woods||[]){
+  let minZ=Infinity,maxZ=-Infinity
+  for(const p of path){if(p[1]<minZ)minZ=p[1];if(p[1]>maxZ)maxZ=p[1]}
+  const r0=clamp(Math.floor(minZ/4),0,N-1),r1=clamp(Math.ceil(maxZ/4),0,N-1)
+  for(let row=r0;row<=r1;row++){
+    const z=row*4+2, xs=[]
+    for(let i=0,k=path.length-1;i<path.length;k=i++){
+      const a=path[i],b=path[k]
+      if((a[1]>z)!==(b[1]>z))xs.push(a[0]+(b[0]-a[0])*(z-a[1])/(b[1]-a[1]))
+    }
+    xs.sort((a,b)=>a-b)
+    for(let i=1;i<xs.length;i+=2){
+      const start=clamp(Math.floor(xs[i-1]/4),0,N),end=clamp(Math.ceil(xs[i]/4),0,N)
+      for(let c=start;c<end;c++){
+        const k=row*N+c
+        if(!roads[k]&&!mask[k])forest[k]=1
+      }
+    }
+  }
+}
 
 export function lineOfSight(a,b,extra=0,ruined=null,targetExtra=0){
   const dist=distance(a,b)
   const steps=Math.ceil(dist/10),y0=height(a.x,a.z)+3.2+extra,y1=height(b.x,b.z)+2.8+targetExtra
+  const stepLen=steps>0?dist/steps:0
+  let woodDepth=0
   for(let i=1;i<steps;i++){
     const t=i/steps,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t
+    const groundY=height(x,z)
+    const rayY=y0+(y1-y0)*t
     const obs=obstacleAt(x,z,ruined)
     const roof=obs===3?11:obs===2?7:0
-    if(height(x,z)+roof>y0+(y1-y0)*t)return false
+    if(groundY+roof>rayY)return false
+    // Dense forest canopy (~18m tall) blocks sightlines once passing through >=42m of woods
+    if(forest[(z>>2)*N+(x>>2)]&&rayY<groundY+18){
+      woodDepth+=stepLen
+      if(woodDepth>=42)return false
+    }
   }
   return true
 }

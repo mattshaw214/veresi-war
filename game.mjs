@@ -108,7 +108,7 @@ export class Game{
     const shield=t.shield||0
     const u={
       ...p,id:++this.uid,team,kind,hp:t.hp,maxHp:t.hp,shield,maxShield:shield,shieldHit:-999,yaw,turret:yaw,
-      path:[],focus:null,reload:0,altReload:0,speed:0,goal:null,target:null,
+      path:[],focus:null,reload:0,altReload:0,speed:0,goal:null,target:null,aimTarget:null,aimReady:0,
       alt:t.air?(t.cruiseAlt||18):0,
       ...(t.spy?{spy:false,houseKind:this.uid%6,spyRevealedUntil:-999,rally:null}:{})
     }
@@ -726,15 +726,27 @@ export class Game{
     }
     let enemy=null,near=Infinity
     const maxWeaponRange=Math.max(t.range,t.altRange||0,t.flameRange||0)
+    const maxSight=Math.min(maxWeaponRange,spotting(u))
     for(const v of this.units){
       if(!this.isEnemy(u.team,v.team)||v.hp<=0||!this.isTargetable(u.team,v)||!inRange(u,v,maxWeaponRange))continue
       const d=distance(u,v)
+      // Autonomous units can only engage targets their side can actually see (or within own unobstructed sight)
+      if(d>maxSight&&!this.sees(u.team,v))continue
       if((d<near||v.id===u.focus)&&lineOfSight(u,v,u.alt||0,this.ruined,v.alt||0)){
         near=d;enemy=v
         if(v.id===u.focus)break
       }
     }
+    const prevTarget=u.aimTarget
     u.target=enemy?.id??null
+    if(!enemy){
+      u.aimTarget=null
+    }else if(enemy.id!==prevTarget){
+      u.aimTarget=enemy.id
+      // Give bots realistic human target-acquisition time so they never insta-snipe on frame 1
+      const acquire=side.bot?(flyer?0.65:1.05):0.2
+      u.aimReady=Math.max(u.aimReady||0,this.time+acquire)
+    }
     if(mobile(u)&&u.path.length&&(!enemy||u.focus!==enemy.id)){
       const p=u.path[0],d=distance(u,p)
       const a=bearing(u,p)
@@ -749,12 +761,32 @@ export class Game{
       }
     }else u.speed=0
     const aim=enemy?bearing(u,enemy):u.yaw
-    u.turret=delta(u.turret+clamp(delta(aim-u.turret),-dt*(flyer?5:2.4),dt*(flyer?5:2.4)))
-    if(enemy&&Math.abs(delta(aim-u.turret))<.12){
+    const slew=side.bot?(flyer?3.6:1.65):(flyer?5:2.4)
+    u.turret=delta(u.turret+clamp(delta(aim-u.turret),-dt*slew,dt*slew))
+    if(enemy&&Math.abs(delta(aim-u.turret))<.12&&this.time>=(u.aimReady||0)){
       const d=distance(u,enemy)
+      const botMiss=()=>{
+        if(!side.bot)return null
+        const distFrac=clamp(d/Math.max(120,t.range),0,1)
+        const movePen=clamp(Math.abs(enemy.speed||0)/28,0,1)*0.26
+        const hitChance=clamp(0.84-distFrac*0.32-movePen,0.28,0.86)
+        const roll=this.seed?this.rand():(((Math.imul(u.id*131+Math.floor(this.time*10),2654435761)>>>0)/4294967296))
+        if(roll<hitChance)return null
+        const ang=roll*6.283
+        const off=11+distFrac*14
+        return {x:clamp(enemy.x+Math.sin(ang)*off,8,SIZE-8),z:clamp(enemy.z+Math.cos(ang)*off,8,SIZE-8),kind:'ground',dist:d}
+      }
       if(t.flameDamage&&u.altReload===0&&d<=t.flameRange)this.fireFlame(u,enemy)
-      if(t.altDamage&&u.altReload===0&&d<=t.altRange)this.fireMissile(u,enemy)
-      if(u.reload===0&&d<=t.range)this.fire(u,enemy)
+      if(t.altDamage&&u.altReload===0&&d<=t.altRange){
+        const miss=botMiss()
+        this.fireMissile(u,miss?null:enemy,miss)
+        if(side.bot)u.altReload*=1.25
+      }
+      if(u.reload===0&&d<=t.range){
+        const miss=botMiss()
+        this.fire(u,miss?null:enemy,miss)
+        if(side.bot)u.reload*=1.28
+      }
     }
   }
   eliminate(team,reason){
@@ -821,27 +853,28 @@ export class Game{
     const heavies=ours.filter(u=>u.kind==='heavy')
     const visibleEnemies=this.units.filter(v=>this.isEnemy(team,v.team)&&v.hp>0&&this.sees(team,v)&&this.isTargetable(team,v))
 
-    // 1. Faction-aware streaming production (respects side.loadout)
-    const maxBotQueue=Math.min(s.capacity+1,6)
-    const canSustain=s.demand<s.income*1.12||s.cash>s.storage*.45
+    // 1. Faction-aware streaming production (respects side.loadout & fair human-like pacing)
+    const maxBotQueue=Math.min(s.capacity,4)
+    const botMobileCap=Math.min(LIMIT,10)
+    const canSustain=s.demand<s.income*0.95||s.cash>s.storage*.62
     const hasLoadout=k=>s.loadout.includes(k)
-    if(s.queue.length<maxBotQueue&&canSustain&&s.efficiency>=.75){
+    if(s.queue.length<maxBotQueue&&canSustain&&s.efficiency>=.8&&ours.length+s.queue.filter(mobile).length<botMobileCap){
       const wantGuns=team===0?(ours.length>=8?2:1):1
       const wantScouts=team===2?2:1
-      const heavyRatio=team===0?.28:team===2?.35:.32
+      const heavyRatio=team===0?.22:team===2?.28:.25
       const helis=ours.filter(u=>u.kind==='heli')
       let kind=null
       if(hasLoadout('gun')&&ours.length>=5&&guns.length+queuedGuns<wantGuns){
         const site=this.gunSite(team,base)
         if(site)this.command(team,{type:'build',kind:'gun',x:site.x,z:site.z})
-      }else if(hasLoadout('scout')&&scouts.length+s.queue.filter(q=>q.kind==='scout').length<wantScouts&&ours.length+s.queue.filter(mobile).length<LIMIT){
+      }else if(hasLoadout('scout')&&scouts.length+s.queue.filter(q=>q.kind==='scout').length<wantScouts){
         kind='scout'
-      }else if(hasLoadout('heli')&&ours.length>=5&&helis.length+s.queue.filter(q=>q.kind==='heli').length<2){
+      }else if(hasLoadout('heli')&&ours.length>=5&&helis.length+s.queue.filter(q=>q.kind==='heli').length<(TYPES.heli.maxCount||1)){
         kind='heli'
       }else if(hasLoadout('heavy')&&(team!==0||ours.length>=6)&&heavies.length/Math.max(1,ours.length)<heavyRatio){
         kind='heavy'
       }else{
-        kind=hasLoadout('tank')?'tank':s.loadout.find(k=>!TYPES[k].fixed&&!TYPES[k].air)||s.loadout[0]
+        kind=hasLoadout('tank')?'tank':s.loadout.find(k=>!TYPES[k].fixed&&!TYPES[k].air&&!TYPES[k].maxCount)||s.loadout[0]
       }
       if(kind)this.command(team,{type:'build',kind})
     }
@@ -1105,7 +1138,7 @@ export class Game{
     }
     for(const s of alive){
       this.produce(s,dt)
-      if(s.bot&&s.nextThink<=this.time){s.nextThink=this.time+6;this.think(s)}
+      if(s.bot&&s.nextThink<=this.time){s.nextThink=this.time+8;this.think(s)}
     }
   }
   snapshot(team){

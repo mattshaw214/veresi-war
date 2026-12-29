@@ -420,8 +420,8 @@ test('custom army loadouts restrict production and Vietnam Gunship flies over wa
   assert.ok(heli,'army with heli loadout starts with a Vietnam Gunship')
   assert.equal(heli.alt,TYPES.heli.cruiseAlt)
 
-  // Loadout enforcement: team 0 can build heli, cannot build heavy or gun
-  assert.ok(g.command(0,{type:'build',kind:'heli'}))
+  // Loadout & unit-cap enforcement: Gunship is capped at 1 per army; units outside loadout rejected
+  assert.equal(g.command(0,{type:'build',kind:'heli'}),false,'cannot exceed 1 Vietnam Gunship per army')
   assert.equal(g.command(0,{type:'build',kind:'heavy'}),false,'unit outside loadout cannot be built')
   assert.equal(g.command(0,{type:'build',kind:'gun',x:BASES[0].x+80,z:BASES[0].z}),false,'bunker outside loadout cannot be built')
 
@@ -457,6 +457,7 @@ test('Dragon Bunny has low HP, high speed, limited flutter flight, bazooka, and 
   const g=new Game([],13,[0,1,2],[['tank','scout','heli','dragonbunny'],null,null])
   const db=own(g,0).find(u=>u.kind==='dragonbunny')
   assert.ok(db,'army with dragonbunny loadout spawns a Dragon Bunny')
+  assert.equal(g.command(0,{type:'build',kind:'dragonbunny'}),false,'cannot exceed 1 Dragon Bunny per army')
   assert.ok(db.maxHp<TYPES.scout.hp,'Dragon Bunny has lower HP than Scout')
   assert.ok(TYPES.dragonbunny.speed>TYPES.heli.speed,'Dragon Bunny is the fastest unit')
 
@@ -639,4 +640,30 @@ test('Spy Turtle enforces 2-per-army cap, disguises as a village house with 1800
   assert.ok(g.command(0,{type:'order',ids:[turtle.id],x:2900,z:3000}))
   assert.equal(turtle.spy,false,'moving unpacks Spy Mode')
   assert.equal(g.sides[0].spawnUnit,null,'unpacking clears Spy House as active spawn point')
+})
+
+test('woods block bot vision and bots have human target acquisition delay instead of instant sniping',()=>{
+  const g=new Game([1,2],19)
+  const player=own(g,0).find(u=>u.kind==='tank')
+  const bot=own(g,1).find(u=>u.kind==='tank')
+  for(const u of g.units)if(u.id!==player.id&&u.id!==bot.id)place(u,u.team===0?500:5500,u.team===0?500:5500)
+
+  // Place player and bot 180m apart across dense Gödöllő forest
+  place(player,4920,3200)
+  place(bot,5100,3200)
+  bot.yaw=bot.turret=-Math.PI/2
+  assert.equal(g.sees(1,player),false,'bot cannot see player through dense woods')
+  const hpForest=player.hp+(player.shield||0)
+  play(g,2.0)
+  assert.equal(player.hp+(player.shield||0),hpForest,'bot cannot shoot player through dense woods')
+
+  // Even in clear open sight, bot does not insta-fire on frame 1 when player first appears
+  place(player,3000,3000)
+  place(bot,3000,3160)
+  bot.yaw=bot.turret=Math.PI
+  bot.reload=0
+  bot.aimTarget=null
+  const hpOpen=player.hp+(player.shield||0)
+  play(g,0.4)
+  assert.equal(player.hp+(player.shield||0),hpOpen,'bot pauses to acquire target rather than snapping instantly')
 })
