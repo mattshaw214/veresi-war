@@ -81,8 +81,8 @@ export class Game{
     this.units.push(u)
     return u
   }
-  addEffect(type,team,x,z,tx=x,tz=z){
-    this.effects.push({id:++this.uid,type,x,z,tx,tz,at:this.time,team})
+  addEffect(type,team,x,z,tx=x,tz=z,scale=1){
+    this.effects.push({id:++this.uid,type,x,z,tx,tz,at:this.time,team,...(scale!==1?{scale}:{})})
   }
   pickupRand(){
     this.pickupSeed=(Math.imul(1664525,this.pickupSeed)+1013904223)>>>0
@@ -281,7 +281,7 @@ export class Game{
       side.bombs--
       side.bombCd=BOMB.cooldown
       this.blastArea(team,u.x,u.z,BOMB.radius,BOMB.houseDamage,BOMB.craterR,BOMB.craterDepth)
-      this.addEffect('boom',team,u.x,u.z)
+      this.addEffect('boom',team,u.x,u.z,u.x,u.z,1.85)
       for(const v of this.units){
         if(!this.isEnemy(team,v.team)||v.hp<=0||!inRange(v,u,BOMB.radius))continue
         const frac=clamp(distance(v,u)/BOMB.radius,0,1)
@@ -696,7 +696,7 @@ export class Game{
   }
   detonateDrone(side,d){
     this.blastArea(side.team,d.x,d.z,DRONE.blastRadius,DRONE.houseDamage,DRONE.craterR,DRONE.craterDepth)
-    this.addEffect('boom',side.team,d.x,d.z)
+    this.addEffect('boom',side.team,d.x,d.z,d.x,d.z,1.35)
     for(const v of this.units){
       if(!this.isEnemy(side.team,v.team)||v.hp<=0||!inRange(v,d,DRONE.blastRadius))continue
       const frac=clamp(distance(v,d)/DRONE.blastRadius,0,1)
@@ -789,7 +789,7 @@ export class Game{
     }
     for(const w of this.effects){
       if(w.type==='warning'&&this.time-w.at>=3){
-        w.type='boom';w.at=this.time
+        w.type='boom';w.at=this.time;w.scale=1.75
         this.blastArea(w.team,w.x,w.z,AOE*0.55,80,15,2.3)
         for(const v of this.units)if(this.isEnemy(w.team,v.team)&&inRange(v,w,AOE)){
           v.hp-=Math.round(92-35*distance(v,w)/AOE)
@@ -807,7 +807,7 @@ export class Game{
       if(owner.driving===u.id){
         owner.driving=null;owner.input=null;owner.drone=null;owner.droneInput=null
       }
-      this.addEffect('boom',u.team,u.x,u.z)
+      this.addEffect('boom',u.team,u.x,u.z,u.x,u.z,u.kind==='heavy'?1.35:1.1)
       return false
     })
     for(const s of this.sides)if(!s.out&&!this.units.some(u=>u.team===s.team&&mobile(u)))this.eliminate(s.team,'All tanks lost')

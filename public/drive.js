@@ -200,7 +200,8 @@ class BattleEffects {
   explosion(e,t) {
     const {x,z}=e,y=height(x,z)+1.1
     const collapse=e.type==='collapse',big=e.type==='boom'||collapse
-    const r=collapse?1.42:big?1.18:.72
+    const scMul=clamp(e.scale||1,0.8,1.9)
+    const r=(collapse?1.42:big?1.18:.72)*(0.7+0.3*scMul)
     const life=collapse?2.4:1.6
     const rnd=randomSequence(e.id*51),face=this.camera.quaternion
     if(t<.28){
@@ -454,7 +455,8 @@ export class Drive {
       if(age<0||age>0.7)continue
       const d=Math.sqrt(sqDist(focus,e))
       if(d>240)continue
-      const mag=(e.type==='collapse'?0.032:e.type==='boom'?0.026:0.014)*(1-age/0.7)/(1+d/38)
+      const scMul=clamp(e.scale||1,0.8,1.9)
+      const mag=(e.type==='collapse'?0.032:e.type==='boom'?0.026*scMul:0.014)*(1-age/0.7)/(1+d/38)
       shake+=mag
     }
     const shakeYaw=Math.sin(state.time*79)*shake
