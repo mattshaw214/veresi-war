@@ -23,7 +23,8 @@ const paths={
   stop:'<rect x="5" y="5" width="14" height="14"/>',
   aim:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m3 3 4 4m14 14-4-4M3 21l4-4M21 3l-4 4"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
-  chart:'<path d="M4 19h16M7 15v-4m5 4V7m5 8v-6"/>'
+  chart:'<path d="M4 19h16M7 15v-4m5 4V7m5 8v-6"/>',
+  trophy:'<path d="M8 21h8m-4-4v4M6 4h12v5a6 6 0 0 1-12 0V4Zm0 2H3v2a3 3 0 0 0 3 3m12-5h3v2a3 3 0 0 1-3 3"/>'
 }
 export function icon(name){
   return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths[name]+'</svg>'

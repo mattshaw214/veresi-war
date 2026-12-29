@@ -375,6 +375,36 @@ class Sound{
           else deb.connect(dbp).connect(dg).connect(dest)
         }
       }
+    }else if(kind==='hitmarker'){
+      const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
+      osc.type='triangle'
+      osc.frequency.setValueAtTime(1650,t)
+      osc.frequency.exponentialRampToValueAtTime(820,t+0.045)
+      g.gain.setValueAtTime(gain*0.42,t)
+      g.gain.exponentialRampToValueAtTime(0.001,t+0.05)
+      osc.connect(g).connect(dest)
+      osc.start(t);osc.stop(t+0.055)
+    }else if(kind==='shieldbreak'){
+      for(const [i,f] of [1320,1760,940].entries()){
+        const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
+        osc.type='sawtooth'
+        osc.frequency.setValueAtTime(f,t+i*0.025)
+        osc.frequency.exponentialRampToValueAtTime(f*0.55,t+i*0.025+0.14)
+        g.gain.setValueAtTime(gain*0.24,t+i*0.025)
+        g.gain.exponentialRampToValueAtTime(0.001,t+i*0.025+0.15)
+        osc.connect(g).connect(dest)
+        osc.start(t+i*0.025);osc.stop(t+i*0.025+0.16)
+      }
+    }else if(kind==='elim'){
+      for(const [i,f] of [523.25,783.99,1046.5].entries()){
+        const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
+        osc.type='triangle'
+        osc.frequency.setValueAtTime(f,t+i*0.045)
+        g.gain.setValueAtTime(gain*0.42,t+i*0.045)
+        g.gain.exponentialRampToValueAtTime(0.001,t+i*0.045+0.2)
+        osc.connect(g).connect(dest)
+        osc.start(t+i*0.045);osc.stop(t+i*0.045+0.22)
+      }
     }else if(kind==='spy'){
       for(const [i,f] of [330,440,587.33].entries()){
         const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
@@ -525,6 +555,11 @@ let mouseDownWorld=false
 let rightMouseWorld=false
 let lastInputAt=0
 let labelPool=[]
+let damagePool=[]
+let seenDamageIds=new Set()
+let hitMarkerTimer=null
+let lastShownDeathId=0
+let deathCardTimer=null
 let pointerLocked=false
 
 function requestLock(){
@@ -777,6 +812,7 @@ function updateHomeView(){
   if(!inBattle){
     $('topHud').hidden=true
     $('pauseOverlay').hidden=true
+    $('deathCard').hidden=true
     $('command').hidden=true
     $('wheel').hidden=true
     $('world').hidden=true
@@ -798,6 +834,7 @@ function updateHomeView(){
     map.fit(window.innerWidth>545?panelW:0)
   }
   $('pauseBtn').hidden=!inBattle
+  $('statsBtn').hidden=!inBattle
   $('econBtn').hidden=!inBattle
   $('quit').hidden=!seat
 }
@@ -1010,9 +1047,13 @@ function resetToHome(notifyServer=true){
   spectateId=null
   wasOut=false
   wasPaused=false
+  seenDamageIds.clear()
+  lastShownDeathId=0
+  clearTimeout(deathCardTimer)
   resultShownFor=null
   releaseLock()
   $('pauseOverlay').hidden=true
+  $('deathCard').hidden=true
   $('map').classList.remove('eliminated')
   $('connecting').hidden=true
   if($('result').open)$('result').close()
@@ -1095,6 +1136,10 @@ function handleMessage(m){
       spectateId=null
       wasOut=false
       wasFlying=false
+      seenDamageIds.clear()
+      lastShownDeathId=0
+      clearTimeout(deathCardTimer)
+      $('deathCard').hidden=true
       lastBombs=m.state.bombs??0
       lastDroneAmmo=m.state.droneAmmo??0
       resultShownFor=null
@@ -1159,6 +1204,42 @@ function handleMessage(m){
     syncModeVisibility()
     updateHUD()
 
+    // Fortnite-style hitmarker & hit-confirm sounds for fresh FPS damage events
+    if(!isFresh&&currState.damageEvents?.length){
+      let gotHit=false,gotShieldOnly=true,gotBreak=false,gotElim=false
+      for(const ev of currState.damageEvents){
+        if(seenDamageIds.has(ev.id))continue
+        seenDamageIds.add(ev.id)
+        gotHit=true
+        if(ev.hpDmg>0||ev.building)gotShieldOnly=false
+        if(ev.brokeShield)gotBreak=true
+        if(ev.killed&&!ev.building)gotElim=true
+      }
+      if(seenDamageIds.size>160){
+        const live=new Set(currState.damageEvents.map(e=>e.id))
+        seenDamageIds=live
+      }
+      if(gotHit){
+        flashHitMarker(gotElim?'elim':gotShieldOnly?'shield':'hull')
+        if(gotElim)sfx.play('elim',0.62)
+        else if(gotBreak)sfx.play('shieldbreak',0.58)
+        else sfx.play('hitmarker',0.46)
+      }
+    }
+
+    // Quick K/D summary card whenever player's directly driven FPS vehicle is destroyed
+    if(currState.lastDeath&&currState.lastDeath.id!==lastShownDeathId){
+      lastShownDeathId=currState.lastDeath.id
+      if(!isFresh&&currState.winner===null){
+        releaseLock()
+        showDeathCard(currState.lastDeath)
+      }
+    }
+    if(currState.driving!=null||currState.winner!==null){
+      $('deathCard').hidden=true
+      clearTimeout(deathCardTimer)
+    }
+
     // SFX
     const myDrone=currState.flying?(currState.drones||[]).find(d=>d.team===seat.team):null
     const focus=myDrone||(driveId!=null
@@ -1202,8 +1283,95 @@ function showResult(){
     return `${b.name}: ${s.out?(s.reason||'Eliminated'):'Standing'}`
   }).join(' · ')
   dlg.querySelector('p').textContent=`Match lasted ${fmtTime(currState.time)}. ${summary}.`
+  $('resultStats').innerHTML=buildBattleStatsHTML(true)
   updateResultButtons()
   if(!dlg.open)dlg.showModal()
+}
+
+function fmtKD(kills,deaths){
+  if(!deaths)return kills>0?`${kills}.00`:'0.00'
+  return (kills/deaths).toFixed(2)
+}
+
+function flashHitMarker(kind='hull'){
+  const el=$('hitMarker')
+  if(!el)return
+  el.classList.remove('show','shield','elim')
+  void el.offsetWidth
+  el.classList.add('show')
+  if(kind==='shield')el.classList.add('shield')
+  if(kind==='elim')el.classList.add('elim')
+  clearTimeout(hitMarkerTimer)
+  hitMarkerTimer=setTimeout(()=>el.classList.remove('show','shield','elim'),kind==='elim'?260:150)
+}
+
+function showDeathCard(d){
+  const el=$('deathCard')
+  if(!el||!d)return
+  const vehName=TYPES[d.kind]?.name||d.kind
+  const killerTxt=d.killerTeam!=null&&BASES[d.killerTeam]
+    ?`Destroyed by ${BASES[d.killerTeam].name}${d.killerKind&&TYPES[d.killerKind]?` ${TYPES[d.killerKind].name}`:d.killerWeapon?` (${d.killerWeapon})`:''}`
+    :'Vehicle destroyed in combat'
+  el.innerHTML=`
+    <div class="death-head">
+      <div>
+        <div class="eyebrow" style="color:#ff9478">FPS Vehicle Lost</div>
+        <h3>${vehName} Destroyed</h3>
+        <small>${killerTxt}</small>
+      </div>
+      <button type="button" class="death-close" data-death="close" aria-label="Dismiss">${icon('close')}</button>
+    </div>
+    <div class="death-grid">
+      <div class="death-stat"><small>This Run</small><strong>${d.sortieKills} K</strong><span>${d.sortieDamage.toLocaleString()} dmg · ${fmtTime(d.sortieTime)}</span></div>
+      <div class="death-stat"><small>FPS K/D</small><strong>${d.fpsKills} / ${d.fpsDeaths}</strong><span>${fmtKD(d.fpsKills,d.fpsDeaths)} ratio</span></div>
+      <div class="death-stat"><small>Army K/D</small><strong>${d.totalKills} / ${d.totalDeaths}</strong><span>${fmtKD(d.totalKills,d.totalDeaths)} ratio</span></div>
+      <div class="death-stat"><small>Total Dmg</small><strong>${d.totalDamage.toLocaleString()}</strong><span>${d.remainingMobiles} ${d.remainingMobiles===1?'vehicle':'vehicles'} left</span></div>
+    </div>
+    <div class="death-actions">
+      ${d.remainingMobiles>0?`<button type="button" class="gold" data-death="drive">${icon('play')}Drive Next <kbd>Tab</kbd></button>`:''}
+      <button type="button" data-death="stats">${icon('trophy')}Battle Stats</button>
+      <button type="button" data-death="close">Dismiss</button>
+    </div>
+  `
+  el.hidden=false
+  clearTimeout(deathCardTimer)
+  deathCardTimer=setTimeout(()=>{el.hidden=true},9000)
+}
+
+function buildBattleStatsHTML(compact=false){
+  if(!currState||!seat)return ''
+  const stats=currState.stats||[]
+  const my=stats[seat.team]||{kills:0,fpsKills:0,deaths:0,fpsDeaths:0,damageDealt:0,damageTaken:0,unitsBuilt:0,buildingsRazed:0,sectorsCaptured:0,pickups:0,peakArmy:0,alive:0}
+  const bestKills=Math.max(1,...stats.map(s=>s.kills||0))
+  const bestDmg=Math.max(1,...stats.map(s=>s.damageDealt||0))
+  const cards=compact?'':`
+    <div class="stat-grid">
+      <div class="stat-card"><small>Army K/D</small><strong>${my.kills} / ${my.deaths}</strong><span>${fmtKD(my.kills,my.deaths)} ratio · ${my.alive} active</span></div>
+      <div class="stat-card"><small>FPS K/D</small><strong>${my.fpsKills} / ${my.fpsDeaths}</strong><span>${fmtKD(my.fpsKills,my.fpsDeaths)} ratio · ${my.pickups} pickups</span></div>
+      <div class="stat-card"><small>Damage Dealt</small><strong>${my.damageDealt.toLocaleString()}</strong><span>${my.damageTaken.toLocaleString()} taken · ${my.buildingsRazed} razed</span></div>
+    </div>`
+  const rows=BASES.map((b,i)=>{
+    const st=stats[i]||{kills:0,fpsKills:0,deaths:0,fpsDeaths:0,damageDealt:0,unitsBuilt:0,buildingsRazed:0,sectorsCaptured:0,alive:0}
+    const side=currState.sides[i]
+    const youTag=i===seat.team?' <span class="pill good">You</span>':side?.bot?' <span class="pill neutral">Bot</span>':''
+    const allyTag=i!==seat.team&&isAllied(currState,seat.team,i)?' <span class="pill good">Ally</span>':''
+    return `<tr>
+      <td><i class="team-dot" style="background:${TEAM_COLOR[i]}"></i><strong>${b.name}</strong>${youTag}${allyTag}</td>
+      <td class="num${st.kills===bestKills&&st.kills>0?' stat-lead':''}">${st.kills}</td>
+      <td class="num">${st.deaths}</td>
+      <td class="num">${fmtKD(st.kills,st.deaths)}</td>
+      <td class="num">${st.fpsKills}/${st.fpsDeaths}</td>
+      <td class="num${st.damageDealt===bestDmg&&st.damageDealt>0?' stat-lead':''}">${st.damageDealt.toLocaleString()}</td>
+      <td class="num">${st.unitsBuilt}</td>
+      <td class="num">${st.sectorsCaptured}</td>
+      <td class="num">${st.buildingsRazed}</td>
+    </tr>`
+  }).join('')
+  return `${cards}
+    <table class="info-table">
+      <thead><tr><th>Village</th><th class="num">Kills</th><th class="num">Lost</th><th class="num">K/D</th><th class="num">FPS K/D</th><th class="num">Damage</th><th class="num">Built</th><th class="num">Sectors</th><th class="num">Razed</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`
 }
 
 function updateResultButtons(){
@@ -1388,15 +1556,29 @@ function updateHUD(){
 
   // Production panel (TA streaming: render active loadout buttons, queue anytime within caps)
   renderProductionButtons(currState.loadout)
-  $('count').textContent=`${mobiles.length+queuedMobile}/${LIMIT} units · ${guns.length+queuedGuns}/${GUN_LIMIT} guns · ${activeLines}/${cap} lines`
+  const mobileCapHit=mobiles.length+queuedMobile>=LIMIT
+  const queueCapHit=currState.queue.length>=ECON.maxQueue
+  const countEl=$('count')
+  countEl.textContent=`${mobiles.length+queuedMobile}/${LIMIT} units · ${guns.length+queuedGuns}/${GUN_LIMIT} guns · ${activeLines}/${cap} lines`
+  countEl.classList.toggle('cap-warn',mobileCapHit||queueCapHit)
+  const capNote=$('prodCapNote')
+  if(mobileCapHit){
+    capNote.hidden=false
+    capNote.textContent=`Army cap reached (${LIMIT}/${LIMIT} vehicles) — send units into battle to free build slots.`
+  }else if(queueCapHit){
+    capNote.hidden=false
+    capNote.textContent=`Build queue full (${ECON.maxQueue}/${ECON.maxQueue}) — wait for a line or click a queued icon to cancel.`
+  }else{
+    capNote.hidden=true
+  }
   for(const btn of $('builds').querySelectorAll('[data-build]')){
     const kind=btn.dataset.build
     const spec=TYPES[kind]
     const fixed=!!spec?.fixed
     const kindCount=myUnits.filter(u=>u.kind===kind).length+currState.queue.filter(q=>q.kind===kind).length
     const atTypeCap=!!spec?.maxCount&&kindCount>=spec.maxCount
-    const atCap=atTypeCap||(fixed?(guns.length+queuedGuns>=GUN_LIMIT):(mobiles.length+queuedMobile>=LIMIT))
-    btn.disabled=mySide.out||currState.queue.length>=ECON.maxQueue||atCap
+    const atCap=atTypeCap||(fixed?(guns.length+queuedGuns>=GUN_LIMIT):mobileCapHit)
+    btn.disabled=mySide.out||queueCapHit||atCap
     btn.classList.toggle('gold',placeMode==='gun'&&fixed)
     if(spec?.maxCount){
       const sub=btn.querySelector('small')
@@ -1596,6 +1778,9 @@ function renderInfoModal(){
     <p style="font-size:12.5px;color:var(--dim);margin:0">${neutralSectors.length?`${neutralSectors.length} neutral white supply ${neutralSectors.length===1?'sector':'sectors'} available (${neutralSectors.map(p=>p.name).join(', ')}) — each adds +${ECON.sectorIncome}/s, +${ECON.sectorStorage} storage, and +${ECON.sectorCapacity} build line.`:'All supply sectors are currently claimed.'}</p>
   `
 
+  // Tab 1b: Live Battle Statistics
+  $('infoStats').innerHTML=buildBattleStatsHTML(false)
+
   // Tab 2: Unit specs table (marks active army loadout vehicles)
   const activeDeck=new Set(currState.loadout||DEFAULT_LOADOUT)
   $('infoUnits').innerHTML=`
@@ -1732,6 +1917,58 @@ function renderDriveLabels(labels,state){
   for(let i=idx;i<labelPool.length;i++)labelPool[i].hidden=true
 }
 
+function renderDamagePopups(popups){
+  const container=$('hitNumbers')
+  if(!container)return
+  let idx=0
+  for(const item of popups||[]){
+    let node=damagePool[idx]
+    if(!node){
+      node=document.createElement('div')
+      node.className='dmg-pop'
+      damagePool.push(node)
+      container.appendChild(node)
+    }
+    const {ev,age,x,y}=item
+    const t=clamp(age/1.1,0,1)
+    const rise=age*58
+    const jitter=((ev.id*37)%35)-17
+    const popScale=age<0.14?0.75+0.42*(age/0.14):1.17-0.22*clamp((age-0.14)/0.96,0,1)
+    const opacity=t<0.65?1:clamp(1-(t-0.65)/0.35,0,1)
+    let cls='dmg-pop '
+    let html=''
+    if(ev.building){
+      cls+='bldg'
+      html=ev.killed?`${ev.total}<small>DEMOLISHED!</small>`:`-${ev.total}`
+    }else if(ev.killed){
+      cls+='elim'
+      html=`${ev.total}<small>ELIMINATED!</small>`
+    }else if(ev.brokeShield){
+      cls+='shield'
+      html=`${ev.total}<small>SHIELD BREAK!</small>`
+    }else if(ev.shieldDmg>0&&ev.hpDmg===0){
+      cls+='shield'
+      html=`${ev.shieldDmg}`
+    }else if(ev.shieldDmg>0&&ev.hpDmg>0){
+      cls+=ev.crit?'crit':'hull'
+      html=`<span style="color:#66dcff">${ev.shieldDmg}</span> + ${ev.hpDmg}`
+    }else if(ev.crit){
+      cls+='crit'
+      html=`${ev.total}!`
+    }else{
+      cls+='hull'
+      html=`${ev.total}`
+    }
+    node.hidden=false
+    node.className=cls
+    node.innerHTML=html
+    node.style.opacity=opacity.toFixed(2)
+    node.style.transform=`translate(-50%,-100%) translate3d(${Math.round(x+jitter)}px,${Math.round(y-rise)}px,0) scale(${popScale.toFixed(2)})`
+    idx++
+  }
+  for(let i=idx;i<damagePool.length;i++)damagePool[i].hidden=true
+}
+
 function sendDriveInput(force=false){
   if(!currState||currState.driving==null||currState.paused)return
   const now=performance.now()
@@ -1822,6 +2059,7 @@ function frame(now){
     if(drive){
       const labels=drive.render(interpState,active3D,aimYaw,pitch,zoomScope,seat?.team??null)
       renderDriveLabels(labels,interpState)
+      renderDamagePopups(drive.lastDamagePopups)
       renderBallistics(interpState.driving!=null&&!interpState.flying?drive.lastImpact:null)
     }
     map.renderRadar(radarCanvas,interpState,seat.team,active3D,aimYaw)
@@ -2053,19 +2291,34 @@ $('resumeBtn').addEventListener('click',()=>{
   if(screen!=='battle'||!currState?.paused)return
   send({type:'pause',paused:false})
 })
+$('pauseStats').addEventListener('click',()=>openInfoModal('tab-stats'))
 $('pauseGuide').addEventListener('click',()=>$('guide').click())
 $('pauseQuit').addEventListener('click',()=>resetToHome(true))
+$('deathCard').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-death]')
+  if(!btn)return
+  const act=btn.dataset.death
+  $('deathCard').hidden=true
+  clearTimeout(deathCardTimer)
+  if(act==='drive')triggerDriveUnit(null)
+  else if(act==='stats')openInfoModal('tab-stats')
+})
 $('manual').querySelector('.dismiss').addEventListener('click',()=>$('manual').close())
 enableLightDismiss($('manual'))
 
-function openInfoModal(){
+function openInfoModal(tabId=null){
   if(!currState||!seat)return
   releaseLock()
+  if(tabId){
+    const tab=$(tabId)
+    if(tab)selectInfoTab(tab)
+  }
   renderInfoModal()
   if(!$('info').open)$('info').showModal()
 }
-$('econ').addEventListener('click',openInfoModal)
-$('econBtn').addEventListener('click',openInfoModal)
+$('econ').addEventListener('click',()=>openInfoModal('tab-econ'))
+$('econBtn').addEventListener('click',()=>openInfoModal('tab-econ'))
+$('statsBtn').addEventListener('click',()=>openInfoModal('tab-stats'))
 $('info').querySelector('.dismiss').addEventListener('click',()=>$('info').close())
 enableLightDismiss($('info'))
 
@@ -2519,7 +2772,7 @@ window.addEventListener('keydown',e=>{
     return
   }
   if($('manual').open||$('result').open||$('info').open){
-    if(e.code==='KeyI'&&$('info').open)$('info').close()
+    if((e.code==='KeyI'||e.code==='KeyK')&&$('info').open)$('info').close()
     return
   }
 
@@ -2530,7 +2783,8 @@ window.addEventListener('keydown',e=>{
       return
     }
     if(currState.paused){
-      if(e.code==='KeyI')openInfoModal()
+      if(e.code==='KeyI')openInfoModal('tab-econ')
+      if(e.code==='KeyK')openInfoModal('tab-stats')
       return
     }
     const myOut=!!currState.sides[seat.team]?.out
@@ -2626,7 +2880,11 @@ window.addEventListener('keydown',e=>{
       return
     }
     if(e.code==='KeyI'){
-      openInfoModal()
+      openInfoModal('tab-econ')
+      return
+    }
+    if(e.code==='KeyK'){
+      openInfoModal('tab-stats')
       return
     }
     if(myOut)return

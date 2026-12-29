@@ -59,6 +59,7 @@ export class Game{
     this.points=POINTS.map((p,i)=>({...p,owner:i<3?i:-1,by:-1,progress:0}))
     this.units=[]
     this.effects=[]
+    this.damageEvents=[]
     this.ruined=new Set()
     this.houseDamage=new Map()
     this.craters=[]
@@ -72,7 +73,9 @@ export class Game{
       income:ECON.baseIncome[i],demand:0,drain:0,efficiency:1,capacity:ECON.baseCapacity[i],
       spawnPoint:i,spawnUnit:null,rallies:POINTS.map(()=>null),
       queue:[],out:false,driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:'',
-      bombs:0,bombCd:0,droneAmmo:0,drone:null,droneInput:null
+      bombs:0,bombCd:0,droneAmmo:0,drone:null,droneInput:null,
+      stats:{kills:0,fpsKills:0,deaths:0,fpsDeaths:0,damageDealt:0,damageTaken:0,unitsBuilt:0,buildingsRazed:0,sectorsCaptured:0,pickups:0,peakArmy:0},
+      sortie:null,lastDeath:null
     }))
     for(const [team,p] of BASES.entries()){
       const a=bearing(p,{x:3000,z:3000})
@@ -115,18 +118,48 @@ export class Game{
       ...(t.spy?{spy:false,houseKind:this.uid%6,spyRevealedUntil:-999,rally:null}:{})
     }
     this.units.push(u)
+    const side=this.sides[team]
+    if(side&&mobile(u)){
+      const count=this.units.filter(v=>v.team===team&&v.hp>0&&mobile(v)).length
+      if(count>side.stats.peakArmy)side.stats.peakArmy=count
+    }
     return u
   }
-  hurt(u,dmg){
+  hurt(u,dmg,attackerTeam=null,meta=null){
     if(!u||u.hp<=0||!(dmg>0))return
     u.shieldHit=this.time
     if(u.spy)u.spyRevealedUntil=this.time+5
+    const hadShield=u.shield>0
+    let shieldDmg=0,hpDmg=0
     if(u.shield>0){
-      const take=Math.min(u.shield,dmg)
-      u.shield-=take
-      dmg-=take
+      shieldDmg=Math.min(u.shield,dmg)
+      u.shield-=shieldDmg
+      dmg-=shieldDmg
     }
-    if(dmg>0)u.hp=Math.max(0,u.hp-dmg)
+    if(dmg>0){
+      hpDmg=Math.min(u.hp,dmg)
+      u.hp=Math.max(0,u.hp-dmg)
+    }
+    const total=shieldDmg+hpDmg
+    if(total<=0)return
+    const brokeShield=hadShield&&u.shield<=0
+    const killed=u.hp<=0
+    if(this.sides[u.team])this.sides[u.team].stats.damageTaken+=total
+    if(attackerTeam!=null&&this.sides[attackerTeam]){
+      const att=this.sides[attackerTeam]
+      const isFps=!!meta?.fps
+      u.lastHit={team:attackerTeam,kind:meta?.kind||null,weapon:meta?.weapon||null,fps:isFps}
+      att.stats.damageDealt+=total
+      if(isFps&&att.sortie)att.sortie.damage+=total
+      if(isFps&&!att.bot){
+        this.damageEvents.push({
+          id:++this.uid,at:this.time,team:attackerTeam,
+          x:round(u.x),y:round(height(u.x,u.z)+(u.alt||0)+3.6),z:round(u.z),
+          shieldDmg:Math.round(shieldDmg),hpDmg:Math.round(hpDmg),total:Math.max(1,Math.round(total)),
+          crit:!!meta?.crit,brokeShield,killed,kind:u.kind
+        })
+      }
+    }
   }
   addEffect(type,team,x,z,tx=x,tz=z,scale=1){
     this.effects.push({id:++this.uid,type,x,z,tx,tz,at:this.time,team,...(scale!==1?{scale}:{})})
@@ -219,27 +252,36 @@ export class Game{
     if(this.craters.length>120)this.craters.shift()
     return c
   }
-  damageHouse(idx,dmg,team){
+  damageHouse(idx,dmg,team,isFps=false){
     if(idx<0||this.ruined.has(idx))return false
     const [hx,hz,,kind=0]=terrain.houses[idx]
     const maxHp=kind>=6?55:24
     const next=(this.houseDamage.get(idx)||0)+dmg
     this.houseDamage.set(idx,next)
-    if(next>=maxHp){
+    const collapsed=next>=maxHp
+    if(collapsed){
       this.ruined.add(idx)
       this.houseDamage.delete(idx)
+      if(team!=null&&this.sides[team])this.sides[team].stats.buildingsRazed++
       this.addEffect('collapse',team,hx,hz)
       this.addCrater(hx,hz,kind>=6?10:7.5,kind>=6?1.4:1.05)
-      return true
     }
-    return false
+    if(isFps&&team!=null&&this.sides[team]&&!this.sides[team].bot&&dmg>=4){
+      this.damageEvents.push({
+        id:++this.uid,at:this.time,team,
+        x:round(hx),y:round(height(hx,hz)+(kind>=6?9.5:6.5)),z:round(hz),
+        shieldDmg:0,hpDmg:Math.round(dmg),total:Math.round(dmg),
+        crit:false,brokeShield:false,killed:collapsed,building:true
+      })
+    }
+    return collapsed
   }
-  blastArea(team,x,z,radius,dmg,craterR,craterDepth){
+  blastArea(team,x,z,radius,dmg,craterR,craterDepth,isFps=false){
     this.addCrater(x,z,craterR,craterDepth)
     for(const idx of housesNear(x,z,radius,this.ruined)){
       const [hx,hz]=terrain.houses[idx]
       const falloff=1-Math.min(1,Math.hypot(hx-x,hz-z)/radius)*0.5
-      this.damageHouse(idx,dmg*falloff,team)
+      this.damageHouse(idx,dmg*falloff,team,isFps)
     }
   }
   traceManualShot(u,pitch,maxRange=null){
@@ -389,9 +431,13 @@ export class Game{
     }
     if(m.type==='drive'){
       if(side.bot)return false
-      if(m.id!==null&&!ours.some(u=>u.id===m.id&&mobile(u)))return false
+      const target=m.id!==null?ours.find(u=>u.id===m.id&&mobile(u)):null
+      if(m.id!==null&&!target)return false
       if(side.drone){side.drone=null;side.droneInput=null}
       side.driving=m.id;side.input=null
+      if(target&&side.sortie?.unitId!==target.id){
+        side.sortie={unitId:target.id,kind:target.kind,startedAt:this.time,kills:0,damage:0}
+      }
       return true
     }
     if(m.type==='input'){
@@ -413,12 +459,12 @@ export class Game{
       if(!u||side.drone||side.bombs<=0||side.bombCd>0)return false
       side.bombs--
       side.bombCd=BOMB.cooldown
-      this.blastArea(team,u.x,u.z,BOMB.radius,BOMB.houseDamage,BOMB.craterR,BOMB.craterDepth)
+      this.blastArea(team,u.x,u.z,BOMB.radius,BOMB.houseDamage,BOMB.craterR,BOMB.craterDepth,true)
       this.addEffect('boom',team,u.x,u.z,u.x,u.z,1.85)
       for(const v of this.units){
         if(!this.isEnemy(team,v.team)||v.hp<=0||!inRange(v,u,BOMB.radius))continue
         const frac=clamp(distance(v,u)/BOMB.radius,0,1)
-        this.hurt(v,Math.round(BOMB.damageMax-(BOMB.damageMax-BOMB.damageMin)*frac))
+        this.hurt(v,Math.round(BOMB.damageMax-(BOMB.damageMax-BOMB.damageMin)*frac),team,{fps:true,kind:u.kind,weapon:'Star Fox Bomb',crit:frac<0.35})
       }
       return true
     }
@@ -523,12 +569,14 @@ export class Game{
       for(const job of done){
         if(job.kind==='gun'){
           this.spawn(team,job.kind,job.x,job.z)
+          side.stats.unitsBuilt++
         }else{
           const spUnit=job.spawnUnit!=null?this.units.find(v=>v.id===job.spawnUnit&&v.team===team&&v.hp>0&&isSpy(v)&&v.spy):null
           const ptIdx=Number.isInteger(job.point)&&this.points[job.point]?.owner===team?job.point:team
           const p=spUnit||this.points[ptIdx]||BASES[team],a=this.uid*2.4
           const radius=spUnit?28:(p.base?83:64)
           const u=this.spawn(team,job.kind,p.x+Math.sin(a)*radius,p.z+Math.cos(a)*radius)
+          side.stats.unitsBuilt++
           const rally=spUnit?spUnit.rally:side.rallies[ptIdx]
           if(rally){
             const path=canFly(u)?[{x:rally.x,z:rally.z}]:pathTo(u,rally)
@@ -548,26 +596,28 @@ export class Game{
     const tz=clamp(u.z+Math.cos(aim)*Math.min(range,enemy?distance(u,enemy)+12:range),4,SIZE-4)
     u.altReload=spec.flameReload||0.35
     this.addEffect('flame',u.team,u.x,u.z,tx,tz)
+    const isFps=this.sides[u.team]?.driving===u.id
     // Scorch all enemies in the close-range fire breath cone
     for(const v of this.units){
       if(!this.isEnemy(u.team,v.team)||v.hp<=0)continue
       const d=distance(u,v)
       if(d>range)continue
       if(Math.abs(delta(bearing(u,v)-aim))>0.44)continue
-      this.hurt(v,spec.flameDamage)
+      this.hurt(v,spec.flameDamage,u.team,{fps:isFps,kind:u.kind,weapon:'Fire Breath'})
     }
     // Burn buildings caught in the fire jet
     const mx=u.x+Math.sin(aim)*(range*0.52),mz=u.z+Math.cos(aim)*(range*0.52)
     for(const idx of housesNear(mx,mz,range*0.55,this.ruined)){
       const [hx,hz]=terrain.houses[idx]
       if(distance(u,{x:hx,z:hz})<=range&&Math.abs(delta(bearing(u,{x:hx,z:hz})-aim))<=0.48){
-        this.damageHouse(idx,spec.flameDamage*0.9,u.team)
+        this.damageHouse(idx,spec.flameDamage*0.9,u.team,isFps)
       }
     }
   }
   fireMissile(u,enemy,impact=null){
     const spec=TYPES[u.kind]
     if(!spec.altDamage)return
+    const isFps=this.sides[u.team]?.driving===u.id
     const dist=spec.altRange||spec.range
     const x=enemy?.x??impact?.x??clamp(u.x+Math.sin(u.turret)*dist,0,SIZE)
     const z=enemy?.z??impact?.z??clamp(u.z+Math.cos(u.turret)*dist,0,SIZE)
@@ -575,15 +625,16 @@ export class Game{
     this.addEffect('rocket',u.team,u.x,u.z,x,z,1.15)
     this.addEffect('boom',u.team,x,z,x,z,1.25)
     const splash=spec.altSplash||24
-    this.blastArea(u.team,x,z,splash,38,6.5,1.25)
+    this.blastArea(u.team,x,z,splash,38,6.5,1.25,isFps)
     for(const v of this.units){
       if(!this.isEnemy(u.team,v.team)||v.hp<=0||!inRange(v,{x,z},splash))continue
       const frac=clamp(distance(v,{x,z})/splash,0,1)
-      this.hurt(v,Math.round(spec.altDamage*(1-frac*0.58)))
+      this.hurt(v,Math.round(spec.altDamage*(1-frac*0.58)),u.team,{fps:isFps,kind:u.kind,weapon:'Missile Pods',crit:frac<0.25})
     }
   }
   fire(u,enemy,impact=null){
     const spec=TYPES[u.kind],dist=spec.range
+    const isFps=this.sides[u.team]?.driving===u.id
     const x=enemy?.x??impact?.x??clamp(u.x+Math.sin(u.turret)*dist,0,SIZE)
     const z=enemy?.z??impact?.z??clamp(u.z+Math.cos(u.turret)*dist,0,SIZE)
     const air=!!spec.air
@@ -592,11 +643,11 @@ export class Game{
       u.reload=spec.reload
       this.addEffect('rocket',u.team,u.x,u.z,x,z,1.0)
       this.addEffect('boom',u.team,x,z,x,z,1.15)
-      this.blastArea(u.team,x,z,spec.splash,36,6.2,1.15)
+      this.blastArea(u.team,x,z,spec.splash,36,6.2,1.15,isFps)
       for(const v of this.units){
         if(!this.isEnemy(u.team,v.team)||v.hp<=0||!inRange(v,{x,z},spec.splash))continue
         const frac=clamp(distance(v,{x,z})/spec.splash,0,1)
-        this.hurt(v,Math.round(spec.damage*(1-frac*0.5)))
+        this.hurt(v,Math.round(spec.damage*(1-frac*0.5)),u.team,{fps:isFps,kind:u.kind,weapon:'Bazooka',crit:frac<0.25})
       }
       return
     }
@@ -604,12 +655,12 @@ export class Game{
     u.reload=spec.reload
     if(air){
       if(enemy){
-        this.hurt(enemy,spec.damage)
+        this.hurt(enemy,spec.damage,u.team,{fps:isFps,kind:u.kind,weapon:'Chin MG'})
         this.addEffect('hit',u.team,x,z,x,z,0.55)
       }else{
         this.addEffect('hit',u.team,x,z,x,z,0.5)
         if(impact?.kind==='house'&&impact.houseIdx>=0){
-          this.damageHouse(impact.houseIdx,spec.damage,u.team)
+          this.damageHouse(impact.houseIdx,spec.damage,u.team,isFps)
         }
       }
       return
@@ -620,22 +671,23 @@ export class Game{
       const isHeavy=u.kind==='heavy'
       this.addEffect(isHeavy?'boom':'hit',u.team,x,z)
       if(impact?.kind==='house'&&impact.houseIdx>=0){
-        this.damageHouse(impact.houseIdx,spec.damage,u.team)
+        this.damageHouse(impact.houseIdx,spec.damage,u.team,isFps)
       }
       if(impact){
-        this.blastArea(u.team,x,z,u.kind==='heavy'?18:12,spec.damage*0.85,craterR,craterD)
+        this.blastArea(u.team,x,z,u.kind==='heavy'?18:12,spec.damage*0.85,craterR,craterD,isFps)
         // Small splash damage if an enemy is hugging the blasted wall/ground
         for(const v of this.units){
           if(!this.isEnemy(u.team,v.team)||v.hp<=0)continue
           const d=distance(v,{x,z})
-          if(d<14)this.hurt(v,Math.round(spec.damage*0.45*(1-d/14)))
+          if(d<14)this.hurt(v,Math.round(spec.damage*0.45*(1-d/14)),u.team,{fps:isFps,kind:u.kind,weapon:'Splash'})
         }
       }
       return
     }
     const flank=Math.cos(enemy.yaw-bearing(enemy,u))
-    const damage=Math.round(spec.damage*(enemy.kind==='gun'?1:flank<-.45?1.32:flank<.45?1.13:1))
-    this.hurt(enemy,damage)
+    const rearCrit=enemy.kind!=='gun'&&flank<-.45
+    const damage=Math.round(spec.damage*(enemy.kind==='gun'?1:rearCrit?1.32:flank<.45?1.13:1))
+    this.hurt(enemy,damage,u.team,{fps:isFps,kind:u.kind,weapon:'Cannon',crit:rearCrit})
     this.addEffect(u.kind==='heavy'?'boom':'hit',u.team,x,z)
     if(u.kind==='heavy'||enemy.hp<=0){
       this.addCrater(x,z,craterR,craterD)
@@ -836,6 +888,7 @@ export class Game{
             }
             if(p.base&&p.owner===i)this.eliminate(i,'Factory captured')
             p.owner=team;p.by=-1;p.progress=0
+            if(this.sides[team])this.sides[team].stats.sectorsCaptured++
           }
           continue
         }
@@ -1026,12 +1079,12 @@ export class Game{
     }
   }
   detonateDrone(side,d){
-    this.blastArea(side.team,d.x,d.z,DRONE.blastRadius,DRONE.houseDamage,DRONE.craterR,DRONE.craterDepth)
+    this.blastArea(side.team,d.x,d.z,DRONE.blastRadius,DRONE.houseDamage,DRONE.craterR,DRONE.craterDepth,true)
     this.addEffect('boom',side.team,d.x,d.z,d.x,d.z,1.35)
     for(const v of this.units){
       if(!this.isEnemy(side.team,v.team)||v.hp<=0||!inRange(v,d,DRONE.blastRadius))continue
       const frac=clamp(distance(v,d)/DRONE.blastRadius,0,1)
-      this.hurt(v,Math.round(DRONE.damageMax-(DRONE.damageMax-DRONE.damageMin)*frac))
+      this.hurt(v,Math.round(DRONE.damageMax-(DRONE.damageMax-DRONE.damageMin)*frac),side.team,{fps:true,kind:'drone',weapon:'Kamikaze Drone',crit:frac<0.35})
     }
     side.drone=null
     side.droneInput=null
@@ -1095,11 +1148,13 @@ export class Game{
         if(isAir(u)&&(u.alt||0)>16)return true
         if(tok.kind==='bomb'&&s.bombs<BOMB.cap){
           s.bombs++
+          s.stats.pickups++
           this.pickupRespawns.push({kind:'bomb',at:this.time+PICKUP.respawn})
           return false
         }
         if(tok.kind==='drone'&&s.droneAmmo<DRONE.cap){
           s.droneAmmo++
+          s.stats.pickups++
           this.pickupRespawns.push({kind:'drone',at:this.time+PICKUP.respawn})
           return false
         }
@@ -1124,12 +1179,13 @@ export class Game{
         w.type='boom';w.at=this.time;w.scale=1.75
         this.blastArea(w.team,w.x,w.z,AOE*0.55,80,15,2.3)
         for(const v of this.units)if(this.isEnemy(w.team,v.team)&&inRange(v,w,AOE)){
-          this.hurt(v,Math.round(92-35*distance(v,w)/AOE))
+          this.hurt(v,Math.round(92-35*distance(v,w)/AOE),w.team,{kind:'barrage',weapon:'Artillery Barrage'})
           this.addEffect('boom',w.team,v.x,v.z)
         }
       }
     }
     this.effects=this.effects.filter(e=>e.type==='warning'||this.time-e.at<(e.type==='mg'?.28:e.type==='flame'?.42:e.type==='shot'?.5:e.type==='rocket'?.65:e.type==='collapse'?2.4:1.6))
+    this.damageEvents=this.damageEvents.filter(e=>this.time-e.at<1.25)
     for(const u of this.units){
       if(u.hp<=0)continue
       if(u.maxShield>0&&u.shield<u.maxShield&&this.time-u.shieldHit>=SHIELD.delay){
@@ -1139,16 +1195,40 @@ export class Game{
     }
     this.stepDrones(dt)
     this.stepPickups()
+    const died=[]
     this.units=this.units.filter(u=>{
       if(u.hp>0)return true
+      died.push(u)
+      return false
+    })
+    for(const u of died){
       const owner=this.sides[u.team]
+      owner.stats.deaths++
+      if(u.lastHit?.team!=null&&this.isEnemy(u.team,u.lastHit.team)){
+        const killer=this.sides[u.lastHit.team]
+        killer.stats.kills++
+        if(u.lastHit.fps){
+          killer.stats.fpsKills++
+          if(killer.sortie)killer.sortie.kills++
+        }
+      }
       if(owner.driving===u.id){
-        owner.driving=null;owner.input=null;owner.drone=null;owner.droneInput=null
+        owner.stats.fpsDeaths++
+        const remainingMobiles=this.units.filter(v=>v.team===u.team&&v.hp>0&&mobile(v)).length
+        owner.lastDeath={
+          id:++this.uid,at:round(this.time),kind:u.kind,
+          killerTeam:u.lastHit?.team??null,killerKind:u.lastHit?.kind??null,killerWeapon:u.lastHit?.weapon??null,
+          sortieKills:owner.sortie?.kills||0,sortieDamage:Math.round(owner.sortie?.damage||0),
+          sortieTime:round(Math.max(0,this.time-(owner.sortie?.startedAt??this.time))),
+          fpsKills:owner.stats.fpsKills,fpsDeaths:owner.stats.fpsDeaths,
+          totalKills:owner.stats.kills,totalDeaths:owner.stats.deaths,
+          totalDamage:Math.round(owner.stats.damageDealt),remainingMobiles
+        }
+        owner.driving=null;owner.input=null;owner.drone=null;owner.droneInput=null;owner.sortie=null
       }
       if(owner.spawnUnit===u.id)owner.spawnUnit=null
       this.addEffect('boom',u.team,u.x,u.z,u.x,u.z,u.kind==='heavy'?1.35:1.1)
-      return false
-    })
+    }
     for(const s of this.sides)if(!s.out&&!this.units.some(u=>u.team===s.team&&mobile(u)))this.eliminate(s.team,'All tanks lost')
     this.capture(dt)
     const alive=this.sides.filter(s=>!s.out)
@@ -1195,6 +1275,14 @@ export class Game{
         ...(q.point!=null?{point:q.point}:{}),...(q.spawnUnit!=null?{spawnUnit:q.spawnUnit}:{}),...(q.x!=null?{x:q.x,z:q.z}:{})
       })),barrage:s.barrage,
       sides:this.sides.map(({bot,out,reason})=>({bot,out,reason})),effects,
+      damageEvents:this.damageEvents.filter(e=>e.team===team),
+      lastDeath:s.lastDeath,
+      stats:this.sides.map(o=>({
+        ...o.stats,
+        damageDealt:Math.round(o.stats.damageDealt),
+        damageTaken:Math.round(o.stats.damageTaken),
+        alive:this.units.filter(u=>u.team===o.team&&u.hp>0&&mobile(u)).length
+      })),
       ruined:[...this.ruined],craters:this.craters,
       units:visible.map(u=>{
         const ally=this.isAlly(team,u.team)

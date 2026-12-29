@@ -107,6 +107,7 @@
 </section>
 <div id="tools">
   <button id="pauseBtn" hidden title="Pause or resume battle (P)"><i data-i="pause"></i><span>Pause</span></button>
+  <button id="statsBtn" hidden title="Battle statistics & K/D (K)"><i data-i="trophy"></i><span>Stats</span></button>
   <button id="econBtn" hidden title="Economy & logistics details (I)"><i data-i="chart"></i><span>Logistics</span></button>
   <button id="guide"><i data-i="book"></i><span>Field guide</span></button>
   <button id="sound" title="Toggle sound" aria-label="Toggle sound"><i data-i="vol"></i></button>
@@ -158,6 +159,7 @@
       <button type="button" id="setRally" title="Set rally station for this point (R)"><i data-i="flag"></i>Rally</button>
       <button type="button" id="clearRally" hidden title="Clear rally station (Shift+R)" aria-label="Clear rally station"><i data-i="close"></i></button>
     </div>
+    <div id="prodCapNote" hidden></div>
     <div id="builds"></div><div id="queue"></div>
   </section>
   <button id="strike" hidden></button>
@@ -167,7 +169,9 @@
   <div id="driver" class="hud"></div>
   <div id="arsenal" class="hud" hidden></div>
   <div id="labels"></div>
+  <div id="hitNumbers" aria-hidden="true"></div>
   <div id="reticle"><b></b><small></small></div>
+  <div id="hitMarker" aria-hidden="true"></div>
   <div id="droneReticle" hidden><b></b><small></small></div>
   <svg id="ballistics" aria-hidden="true"></svg>
   <button id="nextObs" hidden><i data-i="chevron"></i>Next tank <kbd>N</kbd></button>
@@ -175,6 +179,7 @@
   <canvas id="radar" width="400" height="400"></canvas>
   <div id="driveHelp" class="hud">WASD &nbsp; Drive　·　Mouse &nbsp; Aim　·　Click &nbsp; Fire　·　Shift &nbsp; Scope</div>
 </div>
+<div id="deathCard" hidden role="status" aria-live="polite"></div>
 <div id="pauseOverlay" hidden role="status" aria-live="polite">
   <div class="pause-card">
     <div class="eyebrow country"><i class="flag"></i>Battle Paused</div>
@@ -182,6 +187,7 @@
     <p id="pauseMeta">Press P or click Resume to continue.</p>
     <div class="pause-actions">
       <button type="button" id="resumeBtn" class="gold"><i data-i="play"></i>Resume <kbd>P</kbd></button>
+      <button type="button" id="pauseStats"><i data-i="trophy"></i>Battle Stats</button>
       <button type="button" id="pauseGuide"><i data-i="book"></i>Field guide</button>
       <button type="button" id="pauseQuit"><i data-i="exit"></i>Leave match</button>
     </div>
@@ -211,14 +217,16 @@
   <div class="tabs">
     <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Logistics sections">
       <button type="button" role="tab" id="tab-econ" aria-selected="true" focusgroupstart>Economy</button>
+      <button type="button" role="tab" id="tab-stats" aria-selected="false">Battle Stats</button>
       <button type="button" role="tab" id="tab-units" aria-selected="false">Units</button>
       <button type="button" role="tab" id="tab-map" aria-selected="false">Map &amp; Points</button>
     </div>
     <div role="tabpanel" id="panel-econ" aria-labelledby="tab-econ" tabindex="0"><div class="tab-body" id="infoEcon"></div></div>
+    <div role="tabpanel" id="panel-stats" aria-labelledby="tab-stats" hidden><div class="tab-body" id="infoStats"></div></div>
     <div role="tabpanel" id="panel-units" aria-labelledby="tab-units" hidden><div class="tab-body" id="infoUnits"></div></div>
     <div role="tabpanel" id="panel-map" aria-labelledby="tab-map" hidden><div class="tab-body" id="infoMap"></div></div>
   </div>
 </dialog>
-<dialog id="result"><div class="eyebrow">After action</div><h2></h2><p></p><button class="gold wide" id="again">Play again</button><button id="exit">Main menu</button></dialog>
+<dialog id="result"><div class="eyebrow">After action</div><h2></h2><p></p><div id="resultStats"></div><div class="result-actions"><button class="gold wide" id="again">Play again</button><button id="exit">Main menu</button></div></dialog>
 <script type="module" src="/app.js"></script>
 </body></html>

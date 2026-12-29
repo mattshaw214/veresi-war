@@ -786,6 +786,16 @@ export class Drive {
       const d=Math.sqrt(sqDist(focus,mark))
       if(d<2200)project(mark,'m'+mark.id,clamp(d*0.22,10,108),d)
     }
+    // Project recent FPS damage events to 2D screen coordinates for floating Fortnite-style hit popups
+    const popups=[]
+    for(const ev of state.damageEvents||[]) {
+      const age=Math.max(0,state.time-ev.at)
+      if(age>1.15)continue
+      p.set(ev.x,ev.y,ev.z).project(camera)
+      if(p.z>1||p.z< -1||Math.abs(p.x)>1.12||Math.abs(p.y)>1.12)continue
+      popups.push({ev,age,x:(p.x+1)*this.width/2,y:(1-p.y)*this.height/2})
+    }
+    this.lastDamagePopups=popups
     // Compute exact projected 3D ballistic impact point matching server traceManualShot()
     this.lastImpact=!myDrone&&u&&!isSpyHouse?this.computeImpact(state,u,pitch,camera):null
     this.effects.finish(state)

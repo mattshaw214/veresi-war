@@ -697,3 +697,53 @@ test('players can pause and resume an active battle, freezing simulation and ord
   play(g,0.5)
   assert.ok(g.time>tBefore,'simulation resumes cleanly after unpausing')
 })
+
+test('FPS hits emit damage popups with shield/hull breakdown, record battle stats, and produce an FPS death K/D summary',()=>{
+  const g=new Game([],11)
+  const driver=own(g,0).find(u=>u.kind==='tank')
+  const foe=own(g,1).find(u=>u.kind==='tank') // has 45 shield + 145 HP
+  for(const u of g.units)if(u.id!==driver.id&&u.id!==foe.id)place(u,u.team===0?500:5500,u.team===0?500:5500)
+  place(driver,3000,2600)
+  place(foe,3000,2700)
+  driver.yaw=driver.turret=0
+  foe.yaw=0 // facing away -> rear flank crit (+32%)
+
+  assert.ok(g.command(0,{type:'drive',id:driver.id}))
+  assert.ok(g.command(0,{type:'input',aim:0,pitch:0.03,turn:0,throttle:0,fire:true}))
+  play(g,0.1)
+
+  const snap0=g.snapshot(0)
+  const snap1=g.snapshot(1)
+  assert.ok(snap0.damageEvents.length>=1,'attacker receives FPS damage popup event')
+  assert.equal(snap1.damageEvents.length,0,'damage popup events stay private to attacker')
+  const ev=snap0.damageEvents.find(e=>!e.building)
+  assert.ok(ev,'emits unit hit damage event')
+  assert.ok(ev.shieldDmg>0,'medium tank hit reports shield damage')
+  assert.equal(ev.crit,true,'rear flank hit flags crit')
+  assert.ok(snap0.stats[0].damageDealt>0,'tracks damage dealt in battle stats')
+  assert.ok(snap0.stats[1].damageTaken>0,'tracks damage taken in battle stats')
+
+  // Finish off enemy in FPS -> increments kills & fpsKills
+  foe.shield=0; foe.hp=10; driver.reload=0
+  assert.ok(g.command(0,{type:'input',aim:0,pitch:0.03,turn:0,throttle:0,fire:true}))
+  play(g,0.1)
+  const afterKill=g.snapshot(0)
+  assert.equal(afterKill.stats[0].kills,1,'records kill in army stats')
+  assert.equal(afterKill.stats[0].fpsKills,1,'records FPS kill')
+  assert.equal(afterKill.stats[1].deaths,1,'records enemy unit loss')
+
+  // Destroy player's driven vehicle -> populates lastDeath K/D summary with sortie stats
+  const killer=own(g,1).find(u=>u.hp>0)
+  g.hurt(driver,driver.hp+(driver.shield||0)+50,1,{kind:killer.kind,weapon:'Cannon'})
+  play(g,0.05)
+  const afterDeath=g.snapshot(0)
+  assert.equal(afterDeath.driving,null,'exits FPS driving on vehicle destruction')
+  assert.ok(afterDeath.lastDeath,'emits FPS death K/D summary')
+  assert.equal(afterDeath.lastDeath.kind,'tank')
+  assert.equal(afterDeath.lastDeath.killerTeam,1)
+  assert.equal(afterDeath.lastDeath.sortieKills,1,'death summary captures kills from this FPS run')
+  assert.ok(afterDeath.lastDeath.sortieDamage>0,'death summary captures sortie damage')
+  assert.equal(afterDeath.lastDeath.fpsKills,1)
+  assert.equal(afterDeath.lastDeath.fpsDeaths,1)
+  assert.equal(afterDeath.stats[0].fpsDeaths,1)
+})
