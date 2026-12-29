@@ -26,85 +26,99 @@ for(const el of document.querySelectorAll('i[data-i]')){
   el.outerHTML=icon(el.dataset.i)
 }
 
-// Rich stereo Web Audio SFX with master dynamics, valley reverb & pink/brown noise blasts
+// Powerful stereo Web Audio SFX engine: full-scale noise, psychoacoustic bass, valley reverb & limiter
 class Sound{
   constructor(){
     this.enabled=true
     this.ctx=null
     this.master=null
     this.reverb=null
-    this.reverbSend=null
     this.seen=new Set()
   }
   initBus(){
     const ctx=this.ctx
     if(!ctx||this.master)return
+    // Master safety limiter (lets blasts hit full loudness without harsh digital clipping)
     const comp=ctx.createDynamicsCompressor()
-    comp.threshold.value=-10
-    comp.knee.value=12
-    comp.ratio.value=6
-    comp.attack.value=0.003
-    comp.release.value=0.18
+    comp.threshold.value=-2.5
+    comp.knee.value=6
+    comp.ratio.value=12
+    comp.attack.value=0.002
+    comp.release.value=0.14
     const out=ctx.createGain()
-    out.gain.value=0.92
+    out.gain.value=1.0
     comp.connect(out).connect(ctx.destination)
     this.master=comp
 
-    // Procedural stereo outdoor valley impulse response (~2.1s) for big explosion echo
-    const sr=ctx.sampleRate,len=Math.floor(sr*2.1)
+    // Procedural stereo outdoor valley impulse response (~2.0s), peak-normalized
+    const sr=ctx.sampleRate,len=Math.floor(sr*2.0)
     const ir=ctx.createBuffer(2,len,sr)
     for(let ch=0;ch<2;ch++){
       const d=ir.getChannelData(ch)
-      let lp=0
+      let lp=0,peak=0
       for(let i=0;i<len;i++){
         const p=i/len
-        const env=Math.pow(1-p,2.8)*(i<sr*0.03?i/(sr*0.03):1)
-        const white=Math.random()*2-1
-        // Progressive high-frequency air absorption along tail
-        const a=0.22*(1-p*0.72)
-        lp+=a*(white-lp)
+        const env=Math.pow(1-p,2.4)*(i<sr*0.025?i/(sr*0.025):1)
+        const w=Math.random()*2-1
+        const a=0.35*(1-p*0.65)
+        lp+=a*(w-lp)
         d[i]=lp*env
+        if(Math.abs(d[i])>peak)peak=Math.abs(d[i])
       }
-      // Subtle early valley hillside slap echoes
-      for(const [ms,amp] of [[95,0.22],[185,0.16],[310,0.1]]){
-        const idx=Math.floor(sr*(ms+(ch?11:0))/1000)
-        if(idx<len)d[idx]+=amp*(Math.random()*0.6+0.4)
+      for(const [ms,amp] of [[85,0.28],[170,0.2],[290,0.14]]){
+        const idx=Math.floor(sr*(ms+(ch?13:0))/1000)
+        if(idx<len){
+          d[idx]+=amp*peak
+          if(Math.abs(d[idx])>peak)peak=Math.abs(d[idx])
+        }
       }
+      const norm=peak>0?0.75/peak:1
+      for(let i=0;i<len;i++)d[i]*=norm
     }
     const conv=ctx.createConvolver()
     conv.buffer=ir
     const revLp=ctx.createBiquadFilter()
     revLp.type='lowpass'
-    revLp.frequency.value=950
+    revLp.frequency.value=1400
     const revGain=ctx.createGain()
-    revGain.gain.value=0.42
+    revGain.gain.value=0.52
     conv.connect(revLp).connect(revGain).connect(comp)
     this.reverb=conv
 
-    // Pre-generate stereo pink & brown noise buffers (3s) so blasts never stall the audio thread
+    // Pre-generate full-scale peak-normalized stereo white, pink & brown noise buffers (3s)
     const nLen=Math.floor(sr*3.0)
+    this.whiteBuf=ctx.createBuffer(2,nLen,sr)
     this.pinkBuf=ctx.createBuffer(2,nLen,sr)
     this.brownBuf=ctx.createBuffer(2,nLen,sr)
     for(let ch=0;ch<2;ch++){
+      const white=this.whiteBuf.getChannelData(ch)
       const pink=this.pinkBuf.getChannelData(ch)
       const brown=this.brownBuf.getChannelData(ch)
       let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0,br=0
+      let pPeak=0,bPeak=0
       for(let i=0;i<nLen;i++){
         const w=Math.random()*2-1
+        white[i]=w
         b0=0.99886*b0+w*0.0555179
         b1=0.99332*b1+w*0.0750759
         b2=0.96900*b2+w*0.1538520
         b3=0.86650*b3+w*0.3104856
         b4=0.55000*b4+w*0.5329522
         b5=-0.7616*b5-w*0.0168980
-        pink[i]=(b0+b1+b2+b3+b4+b5+b6+w*0.5362)*0.16
+        const pv=b0+b1+b2+b3+b4+b5+b6+w*0.5362
         b6=w*0.115926
-        br=(br+0.032*w)/1.032
-        brown[i]=clamp(br*4.8,-1,1)
+        pink[i]=pv
+        if(Math.abs(pv)>pPeak)pPeak=Math.abs(pv)
+        br=(br+0.045*w)/1.045
+        brown[i]=br
+        if(Math.abs(br)>bPeak)bPeak=Math.abs(br)
       }
+      const pn=pPeak>0?0.98/pPeak:1
+      const bn=bPeak>0?0.98/bPeak:1
+      for(let i=0;i<nLen;i++){pink[i]*=pn;brown[i]*=bn}
     }
     const curve=new Float32Array(256)
-    for(let i=0;i<256;i++){const x=i*2/255-1;curve[i]=Math.tanh(x*3.6)}
+    for(let i=0;i<256;i++){const x=i*2/255-1;curve[i]=Math.tanh(x*4.2)}
     this.curve=curve
   }
   unlock(){
@@ -123,164 +137,187 @@ class Sound{
     $('sound').innerHTML=icon(this.enabled?'vol':'mute')
     if(this.enabled)this.unlock()
   }
-  play(kind,gain=0.26,closeup=false,scale=1,distFrac=0){
-    if(!this.enabled||!this.ctx||this.ctx.state!=='running')return
+  play(kind,gain=0.75,closeup=false,scale=1,distFrac=0){
+    if(!this.enabled||!this.ctx)return
+    if(this.ctx.state==='suspended'){
+      this.ctx.resume().catch(()=>{})
+      return
+    }
+    if(this.ctx.state!=='running')return
     this.initBus()
     const ctx=this.ctx,t=ctx.currentTime,dest=this.master||ctx.destination
-    const boost=closeup?1.55:1
+    const boost=closeup?1.35:1
     const sc=clamp(scale||1,0.7,2.0)
-    const airCut=clamp(1-distFrac*0.65,0.32,1)
+    const airCut=clamp(1-distFrac*0.55,0.38,1)
 
     if(kind==='shot'||kind==='boom'||kind==='hit'||kind==='collapse'){
-      const noiseSrc=(buf,dur)=>{
+      const noiseSrc=(buf,dur,at=t)=>{
         const s=ctx.createBufferSource()
         s.buffer=buf
         const maxOff=Math.max(0,buf.duration-dur-0.02)
-        s.start(t,Math.random()*maxOff,dur+0.02)
+        s.start(at,Math.random()*maxOff,dur+0.02)
         return s
       }
-      const shaper=ctx.createWaveShaper();shaper.curve=this.curve
+      const makeShaper=()=>{const sh=ctx.createWaveShaper();sh.curve=this.curve;return sh}
+      const panNode=val=>{
+        if(!ctx.createStereoPanner)return null
+        const p=ctx.createStereoPanner();p.pan.value=val;return p
+      }
 
       if(kind==='shot'){
-        // 1. Sharp supersonic cannon crack transient
-        const crack=noiseSrc(this.pinkBuf,0.12)
-        const hp=ctx.createBiquadFilter();hp.type='bandpass';hp.frequency.setValueAtTime(1950*airCut,t);hp.Q.value=0.85
-        const cg=ctx.createGain();cg.gain.setValueAtTime(gain*1.45*boost,t);cg.gain.exponentialRampToValueAtTime(0.001,t+0.11)
-        crack.connect(hp).connect(shaper).connect(cg).connect(dest)
+        // 1. Sharp supersonic cannon crack
+        const crack=noiseSrc(this.whiteBuf,0.12)
+        const hp=ctx.createBiquadFilter();hp.type='bandpass';hp.frequency.setValueAtTime(2100*airCut,t);hp.Q.value=0.7
+        const cg=ctx.createGain();cg.gain.setValueAtTime(gain*0.95*boost,t);cg.gain.exponentialRampToValueAtTime(0.001,t+0.11)
+        crack.connect(hp).connect(makeShaper()).connect(cg).connect(dest)
 
         // 2. Heavy cannon roar + valley echo
-        const roar=noiseSrc(this.brownBuf,0.75)
+        const roar=noiseSrc(this.pinkBuf,0.72)
         const lp=ctx.createBiquadFilter();lp.type='lowpass'
-        lp.frequency.setValueAtTime(1500*airCut,t);lp.frequency.exponentialRampToValueAtTime(160,t+0.68)
-        const rg=ctx.createGain();rg.gain.setValueAtTime(gain*1.3*boost,t);rg.gain.exponentialRampToValueAtTime(0.001,t+0.74)
-        roar.connect(lp).connect(shaper).connect(rg).connect(dest)
+        lp.frequency.setValueAtTime(1900*airCut,t);lp.frequency.exponentialRampToValueAtTime(160,t+0.68)
+        const rg=ctx.createGain();rg.gain.setValueAtTime(gain*0.88*boost,t);rg.gain.exponentialRampToValueAtTime(0.001,t+0.72)
+        roar.connect(lp).connect(makeShaper()).connect(rg).connect(dest)
         if(this.reverb){
-          const ws=ctx.createGain();ws.gain.value=0.22+distFrac*0.35
+          const ws=ctx.createGain();ws.gain.value=0.25+distFrac*0.35
           rg.connect(ws).connect(this.reverb)
         }
 
-        // 3. Clean sub-bass breach thump
+        // 3. Punchy mid-low + sub breach thump (audible on both laptop speakers & woofers)
         const osc=ctx.createOscillator(),og=ctx.createGain()
-        osc.type='sine'
-        osc.frequency.setValueAtTime(165,t);osc.frequency.exponentialRampToValueAtTime(30,t+0.34)
-        og.gain.setValueAtTime(gain*1.55*boost,t);og.gain.exponentialRampToValueAtTime(0.001,t+0.38)
-        osc.connect(og).connect(dest);osc.start(t);osc.stop(t+0.4)
+        osc.type='triangle'
+        osc.frequency.setValueAtTime(185,t);osc.frequency.exponentialRampToValueAtTime(38,t+0.32)
+        og.gain.setValueAtTime(gain*1.05*boost,t);og.gain.exponentialRampToValueAtTime(0.001,t+0.36)
+        osc.connect(makeShaper()).connect(og).connect(dest);osc.start(t);osc.stop(t+0.38)
       }else if(kind==='collapse'){
-        // Building collapse: heavy structural crack + deep bass drop + cascading rubble
-        const blast=noiseSrc(this.brownBuf,1.75)
-        const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.Q.value=1.4
-        lp.frequency.setValueAtTime(760*airCut,t);lp.frequency.exponentialRampToValueAtTime(85,t+1.6)
+        // Building demolition: MASSIVE initial blast + heavy structural smash + roaring rubble cascade
+        const snap=noiseSrc(this.whiteBuf,0.14)
+        const sbp=ctx.createBiquadFilter();sbp.type='bandpass';sbp.frequency.setValueAtTime(1750*airCut,t);sbp.Q.value=0.6
+        const sg0=ctx.createGain()
+        sg0.gain.setValueAtTime(gain*1.25*boost,t)
+        sg0.gain.exponentialRampToValueAtTime(0.001,t+0.13)
+        snap.connect(sbp).connect(makeShaper()).connect(sg0).connect(dest)
+
+        const roar=noiseSrc(this.pinkBuf,2.0)
+        const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.Q.value=1.5
+        lp.frequency.setValueAtTime(2200*airCut,t);lp.frequency.exponentialRampToValueAtTime(130,t+1.85)
         const bg=ctx.createGain()
         bg.gain.setValueAtTime(0.001,t)
-        bg.gain.linearRampToValueAtTime(gain*1.65*boost,t+0.025)
-        bg.gain.exponentialRampToValueAtTime(0.001,t+1.75)
-        blast.connect(lp).connect(shaper).connect(bg).connect(dest)
+        bg.gain.linearRampToValueAtTime(gain*1.2*boost,t+0.015)
+        bg.gain.exponentialRampToValueAtTime(0.001,t+2.0)
+        roar.connect(lp).connect(makeShaper()).connect(bg).connect(dest)
         if(this.reverb){
-          const ws=ctx.createGain();ws.gain.value=0.45+distFrac*0.4
+          const ws=ctx.createGain();ws.gain.value=0.55+distFrac*0.35
           bg.connect(ws).connect(this.reverb)
         }
 
-        const sub=ctx.createOscillator(),sg=ctx.createGain()
-        sub.type='sine';sub.frequency.setValueAtTime(86,t);sub.frequency.exponentialRampToValueAtTime(22,t+0.78)
-        sg.gain.setValueAtTime(gain*1.5*boost,t);sg.gain.exponentialRampToValueAtTime(0.001,t+0.82)
-        sub.connect(sg).connect(dest);sub.start(t);sub.stop(t+0.85)
+        // Dual bass slam (saturated triangle for laptop punch + clean sub-sine for deep rumble)
+        const punch=ctx.createOscillator(),pg=ctx.createGain()
+        punch.type='triangle';punch.frequency.setValueAtTime(175,t);punch.frequency.exponentialRampToValueAtTime(42,t+0.55)
+        pg.gain.setValueAtTime(gain*1.15*boost,t);pg.gain.exponentialRampToValueAtTime(0.001,t+0.62)
+        punch.connect(makeShaper()).connect(pg).connect(dest);punch.start(t);punch.stop(t+0.65)
 
-        for(let k=0;k<6;k++){
-          const at=t+0.07+k*0.16+Math.random()*0.05
-          const dur=0.22+Math.random()*0.18
-          const crumb=ctx.createBufferSource();crumb.buffer=this.pinkBuf
-          crumb.start(at,Math.random()*2.0,dur+0.02)
-          const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.setValueAtTime((420+k*150)*airCut,at);bp.Q.value=1.2
-          const pan=ctx.createStereoPanner();pan.pan.value=(Math.random()*2-1)*0.65
+        const sub=ctx.createOscillator(),sg=ctx.createGain()
+        sub.type='sine';sub.frequency.setValueAtTime(95,t);sub.frequency.exponentialRampToValueAtTime(26,t+0.95)
+        sg.gain.setValueAtTime(gain*1.1*boost,t);sg.gain.exponentialRampToValueAtTime(0.001,t+1.0)
+        sub.connect(sg).connect(dest);sub.start(t);sub.stop(t+1.05)
+
+        // Loud cascading masonry & roof collapse impacts
+        for(let k=0;k<8;k++){
+          const at=t+0.06+k*0.16+Math.random()*0.05
+          const dur=0.22+Math.random()*0.22
+          const crumb=noiseSrc(this.whiteBuf,dur,at)
+          const bp=ctx.createBiquadFilter();bp.type='bandpass'
+          bp.frequency.setValueAtTime((480+k*185)*airCut,at);bp.Q.value=0.9
           const cg=ctx.createGain()
-          cg.gain.setValueAtTime(gain*(0.78-k*0.09)*boost,at)
+          cg.gain.setValueAtTime(gain*(0.72-k*0.06)*boost,at)
           cg.gain.exponentialRampToValueAtTime(0.001,at+dur)
-          crumb.connect(bp).connect(cg).connect(pan).connect(dest)
+          const p=panNode((Math.random()*2-1)*0.7)
+          if(p)crumb.connect(bp).connect(makeShaper()).connect(cg).connect(p).connect(dest)
+          else crumb.connect(bp).connect(makeShaper()).connect(cg).connect(dest)
         }
       }else{
-        // Cinematic multi-stage explosion ('boom' or 'hit', scaled for bombs/barrage/drones/tanks)
+        // High-impact cinematic explosion ('boom' or 'hit', scaled for bombs/barrage/drones/tanks)
         const big=kind==='boom'
-        const power=(big?1.0:0.58)*(0.72+0.28*sc)
-        const roarDur=(big?1.65:0.62)*(0.82+0.18*sc)
+        const power=(big?1.0:0.62)*(0.78+0.22*sc)
+        const roarDur=(big?1.85:0.7)*(0.85+0.15*sc)
 
-        // 1. Supersonic detonation crack (0–35ms) — sharp immediate shockwave snap
-        const snapDur=big?0.055:0.035
-        const snap=noiseSrc(this.pinkBuf,snapDur)
-        const snapBp=ctx.createBiquadFilter();snapBp.type='highpass';snapBp.frequency.setValueAtTime(1100*airCut,t)
+        // 1. Sharp loud detonation crack (0–100ms) — immediate visceral slam
+        const snapDur=big?0.11:0.065
+        const snap=noiseSrc(this.whiteBuf,snapDur)
+        const snapBp=ctx.createBiquadFilter();snapBp.type='bandpass'
+        snapBp.frequency.setValueAtTime((big?1900:2400)*airCut,t);snapBp.Q.value=0.65
         const snapG=ctx.createGain()
-        snapG.gain.setValueAtTime(gain*1.9*power*boost,t)
+        snapG.gain.setValueAtTime(gain*1.3*power*boost,t)
         snapG.gain.exponentialRampToValueAtTime(0.001,t+snapDur)
-        snap.connect(snapBp).connect(shaper).connect(snapG).connect(dest)
+        snap.connect(snapBp).connect(makeShaper()).connect(snapG).connect(dest)
 
-        // 2. Clean seismic sub-bass impact (sine 108Hz -> 23Hz, untouched by clipping so woofers slam cleanly)
-        const subDur=(big?0.85:0.36)*(0.85+0.15*sc)
+        // 2. Psychoacoustic mid-bass chest slam (saturated triangle 190Hz -> 44Hz, hits hard on laptop speakers!)
+        const slamDur=(big?0.55:0.26)*(0.85+0.15*sc)
+        const slam=ctx.createOscillator(),slamLp=ctx.createBiquadFilter(),slamG=ctx.createGain()
+        slam.type='triangle'
+        slam.frequency.setValueAtTime(big?190:220,t)
+        slam.frequency.exponentialRampToValueAtTime(big?44:58,t+slamDur*0.85)
+        slamLp.type='lowpass';slamLp.frequency.value=480
+        slamG.gain.setValueAtTime(0.001,t)
+        slamG.gain.linearRampToValueAtTime(gain*1.2*power*boost,t+0.006)
+        slamG.gain.exponentialRampToValueAtTime(0.001,t+slamDur)
+        slam.connect(makeShaper()).connect(slamLp).connect(slamG).connect(dest);slam.start(t);slam.stop(t+slamDur+0.04)
+
+        // 3. Deep clean sub-bass drop (sine 102Hz -> 24Hz for headphones & subwoofers)
+        const subDur=(big?0.95:0.38)*(0.85+0.15*sc)
         const sub=ctx.createOscillator(),subG=ctx.createGain()
         sub.type='sine'
-        sub.frequency.setValueAtTime(big?108:135,t)
-        sub.frequency.exponentialRampToValueAtTime(big?23:32,t+subDur*0.85)
+        sub.frequency.setValueAtTime(big?102:130,t)
+        sub.frequency.exponentialRampToValueAtTime(big?24:34,t+subDur*0.85)
         subG.gain.setValueAtTime(0.001,t)
-        subG.gain.linearRampToValueAtTime(gain*2.15*power*boost,t+0.008)
+        subG.gain.linearRampToValueAtTime(gain*1.15*power*boost,t+0.008)
         subG.gain.exponentialRampToValueAtTime(0.001,t+subDur)
         sub.connect(subG).connect(dest);sub.start(t);sub.stop(t+subDur+0.04)
 
-        // 3. Saturated chest-punch mid-low fireball bloom (slight 16ms swell like a real shockwave expanding)
-        const punchDur=big?0.48:0.22
-        const punch=noiseSrc(this.pinkBuf,punchDur)
-        const punchF=ctx.createBiquadFilter();punchF.type='bandpass'
-        punchF.frequency.setValueAtTime((big?260:380)*airCut,t)
-        punchF.frequency.exponentialRampToValueAtTime(75,t+punchDur)
-        punchF.Q.value=1.2
-        const punchG=ctx.createGain()
-        punchG.gain.setValueAtTime(0.001,t)
-        punchG.gain.linearRampToValueAtTime(gain*1.95*power*boost,t+0.016)
-        punchG.gain.exponentialRampToValueAtTime(0.001,t+punchDur)
-        punch.connect(punchF).connect(shaper).connect(punchG).connect(dest)
-
-        // 4. Rolling stereo brown-noise fire roar with resonant low-pass sweep
-        const roar=noiseSrc(this.brownBuf,roarDur)
-        const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.Q.value=1.9
-        lp.frequency.setValueAtTime((big?1100:1350)*airCut,t)
-        lp.frequency.exponentialRampToValueAtTime(big?68:120,t+roarDur)
+        // 4. Massive expanding fireball roar (full-scale pink noise sweeping 2600Hz -> 120Hz)
+        const roar=noiseSrc(this.pinkBuf,roarDur)
+        const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.Q.value=1.7
+        lp.frequency.setValueAtTime((big?2600:2200)*airCut,t)
+        lp.frequency.exponentialRampToValueAtTime(big?110:180,t+roarDur)
         const roarG=ctx.createGain()
         roarG.gain.setValueAtTime(0.001,t)
-        roarG.gain.linearRampToValueAtTime(gain*1.85*power*boost,t+0.022)
+        roarG.gain.linearRampToValueAtTime(gain*1.22*power*boost,t+0.015)
         roarG.gain.exponentialRampToValueAtTime(0.001,t+roarDur)
-        roar.connect(lp).connect(shaper).connect(roarG).connect(dest)
+        roar.connect(lp).connect(makeShaper()).connect(roarG).connect(dest)
 
-        // 5. Outdoor valley echo send (heavier for massive bombs & distant blasts)
+        // 5. Deep rumbling brown-noise aftershock
+        const rumDur=big?roarDur*1.15:0.45
+        const rum=noiseSrc(this.brownBuf,rumDur)
+        const rlp=ctx.createBiquadFilter();rlp.type='lowpass'
+        rlp.frequency.setValueAtTime(420*airCut,t);rlp.frequency.exponentialRampToValueAtTime(75,t+rumDur)
+        const rumG=ctx.createGain()
+        rumG.gain.setValueAtTime(0.001,t)
+        rumG.gain.linearRampToValueAtTime(gain*0.95*power*boost,t+0.04)
+        rumG.gain.exponentialRampToValueAtTime(0.001,t+rumDur)
+        rum.connect(rlp).connect(rumG).connect(dest)
+
+        // 6. Outdoor valley reverb send
         if(this.reverb){
           const wet=ctx.createGain()
-          wet.gain.value=(big?0.48:0.2)*(0.75+0.25*sc)+distFrac*0.45
+          wet.gain.value=(big?0.58:0.26)*(0.8+0.2*sc)+distFrac*0.35
           roarG.connect(wet).connect(this.reverb)
-          punchG.connect(wet)
+          snapG.connect(wet)
         }
 
-        // 6. Close-up / large-blast metallic shrapnel ping & sizzle
-        if(big&&(closeup||sc>=1.2)){
-          const ring=ctx.createOscillator(),ringG=ctx.createGain()
-          ring.type='sawtooth'
-          ring.frequency.setValueAtTime(520+Math.random()*240,t+0.01)
-          ring.frequency.exponentialRampToValueAtTime(140,t+0.26)
-          const rbp=ctx.createBiquadFilter();rbp.type='bandpass';rbp.frequency.value=1450*airCut;rbp.Q.value=4.5
-          ringG.gain.setValueAtTime(gain*0.32*power*boost,t+0.01)
-          ringG.gain.exponentialRampToValueAtTime(0.001,t+0.28)
-          ring.connect(rbp).connect(ringG).connect(dest);ring.start(t+0.01);ring.stop(t+0.3)
-        }
-
-        // 7. Scattered stereo falling dirt / debris crackles
+        // 7. Scattered stereo falling dirt & shrapnel crackles
         const chunks=big?(sc>=1.5?7:5):2
         for(let k=0;k<chunks;k++){
-          const at=t+0.11+k*(big?0.13:0.08)+Math.random()*0.06
-          const dur=0.12+Math.random()*0.18
-          const deb=ctx.createBufferSource();deb.buffer=this.pinkBuf
-          deb.start(at,Math.random()*2.2,dur+0.02)
+          const at=t+0.1+k*(big?0.13:0.08)+Math.random()*0.05
+          const dur=0.14+Math.random()*0.18
+          const deb=noiseSrc(this.whiteBuf,dur,at)
           const dbp=ctx.createBiquadFilter();dbp.type='bandpass'
-          dbp.frequency.setValueAtTime((480+Math.random()*900)*airCut,at);dbp.Q.value=1.6
-          const pan=ctx.createStereoPanner();pan.pan.value=(Math.random()*2-1)*0.75
+          dbp.frequency.setValueAtTime((550+Math.random()*1100)*airCut,at);dbp.Q.value=1.2
           const dg=ctx.createGain()
           dg.gain.setValueAtTime(gain*(big?0.52:0.28)*power*boost*(1-k/(chunks+2)),at)
           dg.gain.exponentialRampToValueAtTime(0.001,at+dur)
-          deb.connect(dbp).connect(dg).connect(pan).connect(dest)
+          const p=panNode((Math.random()*2-1)*0.75)
+          if(p)deb.connect(dbp).connect(dg).connect(p).connect(dest)
+          else deb.connect(dbp).connect(dg).connect(dest)
         }
       }
     }else if(kind==='pickup'){
@@ -288,7 +325,7 @@ class Sound{
         const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
         osc.type='sine'
         osc.frequency.setValueAtTime(f,t+i*0.045)
-        g.gain.setValueAtTime(gain*0.42,t+i*0.045)
+        g.gain.setValueAtTime(gain*0.45,t+i*0.045)
         g.gain.exponentialRampToValueAtTime(0.001,t+i*0.045+0.18)
         osc.connect(g).connect(dest)
         osc.start(t+i*0.045);osc.stop(t+i*0.045+0.2)
@@ -298,7 +335,7 @@ class Sound{
         const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
         osc.type='sawtooth'
         osc.frequency.setValueAtTime(i?520:660,t+i*0.18)
-        g.gain.setValueAtTime(0.06,t+i*0.18)
+        g.gain.setValueAtTime(0.14,t+i*0.18)
         g.gain.exponentialRampToValueAtTime(0.001,t+i*0.18+0.15)
         osc.connect(g).connect(dest)
         osc.start(t+i*0.18);osc.stop(t+i*0.18+0.16)
@@ -308,7 +345,7 @@ class Sound{
         const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
         osc.type='triangle'
         osc.frequency.setValueAtTime(f,t+i*0.07)
-        g.gain.setValueAtTime(0.08,t+i*0.07)
+        g.gain.setValueAtTime(0.16,t+i*0.07)
         g.gain.exponentialRampToValueAtTime(0.001,t+i*0.07+0.35)
         osc.connect(g).connect(dest)
         osc.start(t+i*0.07);osc.stop(t+i*0.07+0.38)
@@ -316,22 +353,26 @@ class Sound{
     }
   }
   syncEffects(state,focus){
-    if(!state)return
+    if(!state||!this.enabled)return
     if(this.seen.size>400)this.seen.clear()
+    if(!this.ctx||this.ctx.state!=='running')return
     for(const e of state.effects){
       if(this.seen.has(e.id))continue
       this.seen.add(e.id)
       if(state.time-e.at>0.6&&e.type!=='warning')continue
       const d=focus?distance(focus,e):0
-      const distFrac=focus?clamp(d/2200,0,1):0.45
-      const att=focus?clamp(1-d/2600,0.2,1):0.62
-      const closeup=driveId!=null&&d<95
-      this.play(e.type,0.34*att,closeup,e.scale||1,distFrac)
+      const distFrac=focus?clamp(d/2200,0,1):0.35
+      const att=focus?clamp(1-d/2600,0.28,1):0.72
+      const closeup=driveId!=null&&d<180
+      this.play(e.type,0.82*att,closeup,e.scale||1,distFrac)
     }
   }
 }
 
 const sfx=new Sound()
+// Unlock Web Audio on ANY first click or keypress (including after page refresh/resume)
+window.addEventListener('pointerdown',()=>sfx.unlock(),{capture:true,passive:true})
+window.addEventListener('keydown',()=>sfx.unlock(),{capture:true,passive:true})
 const map=new MapView($('map'))
 const radarCanvas=$('radar')
 const worldCanvas=$('world')
