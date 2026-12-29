@@ -123,9 +123,12 @@ export const ECON={
   baseCapacity:[3,2,2],
   sectorCapacity:1,
   factoryCapacity:2,
+  baseUnitCap:10,
+  sectorUnitCap:3,
+  factoryUnitCap:5,
   maxQueue:8
 }
-export const LIMIT=14, GUN_LIMIT=6, BUILD_RADIUS=460, CAP_RADIUS=135, AOE=160, COOLDOWN=70
+export const LIMIT=ECON.baseUnitCap, MAX_UNIT_CAP=40, GUN_LIMIT=6, BUILD_RADIUS=460, CAP_RADIUS=135, AOE=160, COOLDOWN=70
 
 export const PICKUP={
   bombCount:22,

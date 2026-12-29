@@ -256,7 +256,13 @@ kbd{font:600 12px Barlow;border-radius:3px;background:#d3d9bb20;padding:2px 5px;
 #result p{margin-bottom:14px}
 #resultStats{margin-bottom:18px;display:grid;gap:12px}
 .result-actions{display:flex;flex-direction:column;gap:8px}
-#info{max-width:min(94vw,740px);width:700px}
+#info{max-width:min(94vw,760px);width:720px}
+.info-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
+.info-head h2{margin:0}
+.info-timer{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:#0b1512cc;border:1px solid #e5c27b70;color:var(--gold);font:700 15px/1 Barlow,sans-serif;font-variant-numeric:tabular-nums}
+.info-timer .icon{width:14px;height:14px}
+.stat-grid.four{grid-template-columns:repeat(4,1fr)}
+@media(max-width:640px){.stat-grid.four{grid-template-columns:repeat(2,1fr)}}
 .stat-lead{color:var(--gold);font-weight:800}
 .team-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
 .tablist{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:4px 0 16px;overflow-x:auto}

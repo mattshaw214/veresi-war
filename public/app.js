@@ -29,8 +29,13 @@ const vitalBars=u=>{
 const delta=a=>Math.atan2(Math.sin(a),Math.cos(a))
 const lerpAngle=(a,b,t)=>delta(a+delta(b-a)*t)
 const fmtTime=s=>{
-  const m=Math.floor(s/60),r=Math.floor(s%60)
-  return `${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}`
+  const total=Math.max(0,Math.floor(s||0))
+  const h=Math.floor(total/3600)
+  const m=Math.floor((total%3600)/60)
+  const r=total%60
+  return h>0
+    ?`${h}:${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}`
+    :`${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}`
 }
 
 // Hydrate declarative icon placeholders from art.js
@@ -1344,9 +1349,11 @@ function buildBattleStatsHTML(compact=false){
   const my=stats[seat.team]||{kills:0,fpsKills:0,deaths:0,fpsDeaths:0,damageDealt:0,damageTaken:0,unitsBuilt:0,buildingsRazed:0,sectorsCaptured:0,pickups:0,peakArmy:0,alive:0}
   const bestKills=Math.max(1,...stats.map(s=>s.kills||0))
   const bestDmg=Math.max(1,...stats.map(s=>s.damageDealt||0))
+  const unitLimit=currState.unitLimit??LIMIT
   const cards=compact?'':`
-    <div class="stat-grid">
-      <div class="stat-card"><small>Army K/D</small><strong>${my.kills} / ${my.deaths}</strong><span>${fmtKD(my.kills,my.deaths)} ratio · ${my.alive} active</span></div>
+    <div class="stat-grid four">
+      <div class="stat-card"><small>Match Time</small><strong style="color:var(--gold)">${fmtTime(currState.time)}</strong><span>${currState.paused?'Paused':'Live'} · ${currState.sides.filter(s=>!s.out).length}/3 active</span></div>
+      <div class="stat-card"><small>Army K/D</small><strong>${my.kills} / ${my.deaths}</strong><span>${fmtKD(my.kills,my.deaths)} ratio · ${my.alive}/${unitLimit} cap</span></div>
       <div class="stat-card"><small>FPS K/D</small><strong>${my.fpsKills} / ${my.fpsDeaths}</strong><span>${fmtKD(my.fpsKills,my.fpsDeaths)} ratio · ${my.pickups} pickups</span></div>
       <div class="stat-card"><small>Damage Dealt</small><strong>${my.damageDealt.toLocaleString()}</strong><span>${my.damageTaken.toLocaleString()} taken · ${my.buildingsRazed} razed</span></div>
     </div>`
@@ -1554,17 +1561,18 @@ function updateHUD(){
   $('setRally').innerHTML=`${icon('flag')}${placeMode==='rally'?'Click map':(hasRally?'Move rally':'Rally')}`
   $('clearRally').hidden=!hasRally
 
-  // Production panel (TA streaming: render active loadout buttons, queue anytime within caps)
+  // Production panel (TA streaming: render active loadout buttons, queue anytime within dynamic sector-scaled unit cap)
   renderProductionButtons(currState.loadout)
-  const mobileCapHit=mobiles.length+queuedMobile>=LIMIT
+  const unitLimit=currState.unitLimit??LIMIT
+  const mobileCapHit=mobiles.length+queuedMobile>=unitLimit
   const queueCapHit=currState.queue.length>=ECON.maxQueue
   const countEl=$('count')
-  countEl.textContent=`${mobiles.length+queuedMobile}/${LIMIT} units · ${guns.length+queuedGuns}/${GUN_LIMIT} guns · ${activeLines}/${cap} lines`
+  countEl.textContent=`${mobiles.length+queuedMobile}/${unitLimit} units · ${guns.length+queuedGuns}/${GUN_LIMIT} guns · ${activeLines}/${cap} lines`
   countEl.classList.toggle('cap-warn',mobileCapHit||queueCapHit)
   const capNote=$('prodCapNote')
   if(mobileCapHit){
     capNote.hidden=false
-    capNote.textContent=`Army cap reached (${LIMIT}/${LIMIT} vehicles) — send units into battle to free build slots.`
+    capNote.textContent=`Army cap reached (${unitLimit}/${unitLimit}) — capture command & control points (+${ECON.sectorUnitCap} cap each) or send units into battle.`
   }else if(queueCapHit){
     capNote.hidden=false
     capNote.textContent=`Build queue full (${ECON.maxQueue}/${ECON.maxQueue}) — wait for a line or click a queued icon to cancel.`
@@ -1732,6 +1740,9 @@ function renderInfoModal(){
   const demand=currState.demand??0
   const eff=currState.efficiency??1
   const cap=currState.capacity??ECON.baseCapacity[team]
+  const unitLimit=currState.unitLimit??LIMIT
+  const timerEl=$('infoTimer')
+  if(timerEl)timerEl.innerHTML=`${icon('clock')}${fmtTime(currState.time)}${currState.paused?' · Paused':''}`
   const net=income-demand
   const pct=clamp((currState.supply/storage)*100,0,100)
   const eta=net<-0.5
@@ -1745,9 +1756,9 @@ function renderInfoModal(){
   const extraFactories=currState.points.filter((p,i)=>p.base&&i!==team&&p.owner===team)
   const neutralSectors=currState.points.filter(p=>!p.base&&p.owner===-1)
   const incomeRows=[
-    `<tr><td>${BASES[team].name} Factory (Home)</td><td class="num">+${ECON.baseIncome[team]}/s</td><td class="num">+${ECON.baseStorage}</td><td class="num">${ECON.baseCapacity[team]} lines</td></tr>`,
-    ...ownedSectors.map(p=>`<tr><td>${p.name} (Sector)</td><td class="num">+${ECON.sectorIncome}/s</td><td class="num">+${ECON.sectorStorage}</td><td class="num">+${ECON.sectorCapacity} line</td></tr>`),
-    ...extraFactories.map(p=>`<tr><td>${p.name} (Captured Factory)</td><td class="num">+${ECON.factoryIncome}/s</td><td class="num">+${ECON.factoryStorage}</td><td class="num">+${ECON.factoryCapacity} lines</td></tr>`)
+    `<tr><td>${BASES[team].name} Factory (Home)</td><td class="num">+${ECON.baseIncome[team]}/s</td><td class="num">+${ECON.baseStorage}</td><td class="num">${ECON.baseCapacity[team]} lines</td><td class="num">${ECON.baseUnitCap} units</td></tr>`,
+    ...ownedSectors.map(p=>`<tr><td>${p.name} (Sector)</td><td class="num">+${ECON.sectorIncome}/s</td><td class="num">+${ECON.sectorStorage}</td><td class="num">+${ECON.sectorCapacity} line</td><td class="num">+${ECON.sectorUnitCap} units</td></tr>`),
+    ...extraFactories.map(p=>`<tr><td>${p.name} (Captured Factory)</td><td class="num">+${ECON.factoryIncome}/s</td><td class="num">+${ECON.factoryStorage}</td><td class="num">+${ECON.factoryCapacity} lines</td><td class="num">+${ECON.factoryUnitCap} units</td></tr>`)
   ].join('')
 
   const queueRows=currState.queue.length
@@ -1764,18 +1775,18 @@ function renderInfoModal(){
     <div class="stat-grid">
       <div class="stat-card"><small>Reserves</small><strong>${currState.supply.toLocaleString()} / ${storage.toLocaleString()}</strong><span>${eta}</span></div>
       <div class="stat-card"><small>Net Flow</small><strong style="color:${eff<0.99?'#ff7864':net<0?'#f4b860':'#7ee29a'}">${net>=0?'+':''}${Math.round(net)}/s</strong><span>+${Math.round(income)}/s in · -${Math.round(demand)}/s draw</span></div>
-      <div class="stat-card"><small>Build Efficiency</small><strong style="color:${eff<0.99?'#ff7864':'#7ee29a'}">${Math.round(eff*100)}%</strong><span>${Math.min(cap,currState.queue.length)} / ${cap} parallel lines active</span></div>
+      <div class="stat-card"><small>Build Efficiency</small><strong style="color:${eff<0.99?'#ff7864':'#7ee29a'}">${Math.round(eff*100)}%</strong><span>${Math.min(cap,currState.queue.length)}/${cap} lines · ${unitLimit} unit cap</span></div>
     </div>
     <div class="bar-track${eff<0.99?' stall':pct<25?' low':''}" style="height:10px"><i style="width:${pct.toFixed(1)}%"></i></div>
     <table class="info-table">
-      <thead><tr><th>Supply Source</th><th class="num">Income</th><th class="num">Storage</th><th class="num">Capacity</th></tr></thead>
+      <thead><tr><th>Supply Source</th><th class="num">Income</th><th class="num">Storage</th><th class="num">Lines</th><th class="num">Unit Cap</th></tr></thead>
       <tbody>${incomeRows}</tbody>
     </table>
     <table class="info-table">
       <thead><tr><th>Active &amp; Queued Production</th><th class="num">Draw</th><th class="num">Progress</th><th>Status</th></tr></thead>
       <tbody>${queueRows}</tbody>
     </table>
-    <p style="font-size:12.5px;color:var(--dim);margin:0">${neutralSectors.length?`${neutralSectors.length} neutral white supply ${neutralSectors.length===1?'sector':'sectors'} available (${neutralSectors.map(p=>p.name).join(', ')}) — each adds +${ECON.sectorIncome}/s, +${ECON.sectorStorage} storage, and +${ECON.sectorCapacity} build line.`:'All supply sectors are currently claimed.'}</p>
+    <p style="font-size:12.5px;color:var(--dim);margin:0">${neutralSectors.length?`${neutralSectors.length} neutral white command &amp; control ${neutralSectors.length===1?'point':'points'} available (${neutralSectors.map(p=>p.name).join(', ')}) — each adds +${ECON.sectorUnitCap} unit cap, +${ECON.sectorIncome}/s, +${ECON.sectorStorage} storage, and +${ECON.sectorCapacity} build line (Spy Houses do not add unit cap).`:'All command & control points are currently claimed.'}</p>
   `
 
   // Tab 1b: Live Battle Statistics
@@ -1815,7 +1826,7 @@ function renderInfoModal(){
 
   const pointRows=currState.points.map(p=>{
     const owner=p.owner>=0?BASES[p.owner].name:'Neutral (White)'
-    const yieldTxt=p.base?`Factory (+${ECON.factoryIncome}/s if captured)`:`+${ECON.sectorIncome}/s · +${ECON.sectorStorage} cap · +1 line`
+    const yieldTxt=p.base?`Factory (+${ECON.factoryUnitCap} cap · +${ECON.factoryIncome}/s if captured)`:`+${ECON.sectorUnitCap} unit cap · +${ECON.sectorIncome}/s · +${ECON.sectorStorage} store · +1 line`
     const elev=Math.round(height(p.x,p.z))
     return `<tr><td>${p.name}</td><td>${p.owner>=0?owner:`<span class="pill neutral">${owner}</span>`}</td><td class="num">${elev}m</td><td>${yieldTxt}</td></tr>`
   }).join('')

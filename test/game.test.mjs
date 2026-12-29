@@ -747,3 +747,29 @@ test('FPS hits emit damage popups with shield/hull breakdown, record battle stat
   assert.equal(afterDeath.lastDeath.fpsDeaths,1)
   assert.equal(afterDeath.stats[0].fpsDeaths,1)
 })
+
+test('starting base grants 10 unit cap, command points add +3 each, and Spy Houses do not raise cap',()=>{
+  const g=new Game([],17,[0,1,2],[['tank','scout','spyturtle','gun'],null,null])
+  assert.equal(g.snapshot(0).unitLimit,10,'starting base grants 10 mobile unit cap')
+
+  // Disguising a Spy Turtle as a Spy House does NOT increase unitLimit
+  const turtle=own(g,0).find(u=>u.kind==='spyturtle')
+  place(turtle,3000,3000)
+  assert.ok(g.command(0,{type:'spy',ids:[turtle.id]}))
+  play(g,0.2)
+  assert.equal(g.snapshot(0).unitLimit,10,'disguised Spy Turtle house adds +0 unit cap')
+
+  // Fill up to 10 vehicles (starts with 4 mobile units -> can build 6 more, 7th is rejected)
+  g.sides[0].cash=9000
+  for(let i=0;i<6;i++)assert.equal(g.command(0,{type:'build',kind:'scout'}),true,`can queue vehicle #${i+5} up to 10`)
+  assert.equal(g.command(0,{type:'build',kind:'scout'}),false,'cannot exceed 10 unit cap with only home base')
+
+  // Capture a neutral command & control point -> unitLimit rises to 13 (+3) and unlocks more production!
+  const scout=own(g,0).find(u=>u.kind==='scout')
+  const sector=g.points[3]
+  place(scout,sector.x,sector.z)
+  play(g,8)
+  assert.equal(sector.owner,0,'captured neutral command & control point')
+  assert.equal(g.snapshot(0).unitLimit,13,'command & control point raises unit cap from 10 to 13')
+  assert.equal(g.command(0,{type:'build',kind:'scout'}),true,'can now build past 10 units after capturing point')
+})

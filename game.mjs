@@ -1,5 +1,5 @@
 import {BASES,POINTS,SIZE,terrain,clamp,distance,height,lineOfSight,walkable,roadAt,houseIndexAt,housesNear} from './public/world.js'
-import {TYPES,ECON,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN,PICKUP,BOMB,DRONE,DEFAULT_LOADOUT,validLoadout,SHIELD,MARK} from './public/rules.js'
+import {TYPES,ECON,LIMIT,MAX_UNIT_CAP,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN,PICKUP,BOMB,DRONE,DEFAULT_LOADOUT,validLoadout,SHIELD,MARK} from './public/rules.js'
 import {pathTo,dry} from './navigation.mjs'
 
 const validPoint=m=>Number.isFinite(m.x)&&Number.isFinite(m.z)&&m.x>=0&&m.z>=0&&m.x<=SIZE&&m.z<=SIZE
@@ -70,7 +70,7 @@ export class Game{
       team:i,bot:bots.includes(i),
       loadout:validLoadout(loadouts?.[i])?[...loadouts[i]]:[...DEFAULT_LOADOUT],
       cash:ECON.startReserves,storage:ECON.baseStorage,
-      income:ECON.baseIncome[i],demand:0,drain:0,efficiency:1,capacity:ECON.baseCapacity[i],
+      income:ECON.baseIncome[i],demand:0,drain:0,efficiency:1,capacity:ECON.baseCapacity[i],unitLimit:ECON.baseUnitCap,
       spawnPoint:i,spawnUnit:null,rallies:POINTS.map(()=>null),
       queue:[],out:false,driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:'',
       bombs:0,bombCd:0,droneAmmo:0,drone:null,droneInput:null,
@@ -332,8 +332,9 @@ export class Game{
     const ours=this.units.filter(u=>u.team===team&&u.hp>0)
     if(m.type==='build'){
       if(typeof m.kind!=='string'||!Object.hasOwn(TYPES,m.kind)||!side.loadout.includes(m.kind)||side.queue.length>=ECON.maxQueue)return false
+      this.refreshEconomy(side)
       const t=TYPES[m.kind],fixed=!!t.fixed
-      if(ours.concat(side.queue).filter(u=>mobile(u)!==fixed).length>=(fixed?GUN_LIMIT:LIMIT))return false
+      if(ours.concat(side.queue).filter(u=>mobile(u)!==fixed).length>=(fixed?GUN_LIMIT:side.unitLimit))return false
       if(t.maxCount&&ours.concat(side.queue).filter(u=>u.kind===m.kind).length>=t.maxCount)return false
       if(fixed){
         if(!validPoint(m)||!walkable(m.x,m.z,this.ruined)||!this.points.some(p=>p.owner===team&&inRange(p,m,BUILD_RADIUS)))return false
@@ -383,7 +384,7 @@ export class Game{
     if(m.type==='spy'){
       if(side.bot)return false
       const ids=Array.isArray(m.ids)?m.ids:(side.driving!=null?[side.driving]:[])
-      if(!ids.length||ids.length>LIMIT)return false
+      if(!ids.length||ids.length>MAX_UNIT_CAP)return false
       const turtles=ours.filter(u=>isSpy(u)&&ids.includes(u.id))
       if(!turtles.length)return false
       const target=typeof m.active==='boolean'?m.active:turtles.some(u=>!u.spy)
@@ -405,7 +406,7 @@ export class Game{
       return true
     }
     if(m.type==='order'||m.type==='stop'){
-      if(!Array.isArray(m.ids)||m.ids.length>LIMIT+GUN_LIMIT)return false
+      if(!Array.isArray(m.ids)||m.ids.length>MAX_UNIT_CAP+GUN_LIMIT)return false
       const group=ours.filter(u=>mobile(u)&&u.id!==side.driving&&m.ids.includes(u.id))
       if(!group.length)return false
       if(m.type==='stop'){
@@ -523,6 +524,8 @@ export class Game{
     side.income=ECON.baseIncome[team]+ownedSectors*ECON.sectorIncome+extraFactories*ECON.factoryIncome
     side.storage=ECON.baseStorage+ownedSectors*ECON.sectorStorage+extraFactories*ECON.factoryStorage
     side.capacity=ECON.baseCapacity[team]+ownedSectors*ECON.sectorCapacity+extraFactories*ECON.factoryCapacity
+    // Starting base gives 10 units; each captured command & control point adds more (Spy Houses do not)
+    side.unitLimit=ECON.baseUnitCap+ownedSectors*ECON.sectorUnitCap+extraFactories*ECON.factoryUnitCap
     side.cash=Math.min(side.storage,side.cash)
     const active=side.queue.slice(0,side.capacity)
     side.demand=active.reduce((sum,job)=>sum+job.drain,0)
@@ -888,7 +891,13 @@ export class Game{
             }
             if(p.base&&p.owner===i)this.eliminate(i,'Factory captured')
             p.owner=team;p.by=-1;p.progress=0
-            if(this.sides[team])this.sides[team].stats.sectorsCaptured++
+            if(this.sides[team]){
+              this.sides[team].stats.sectorsCaptured++
+              this.refreshEconomy(this.sides[team])
+            }
+            if(prevOwner>=0&&prevOwner!==team&&this.sides[prevOwner]){
+              this.refreshEconomy(this.sides[prevOwner])
+            }
           }
           continue
         }
@@ -928,9 +937,9 @@ export class Game{
     const heavies=ours.filter(u=>u.kind==='heavy')
     const visibleEnemies=this.units.filter(v=>this.isEnemy(team,v.team)&&v.hp>0&&this.sees(team,v)&&this.isTargetable(team,v))
 
-    // 1. Faction-aware streaming production (respects side.loadout & fair human-like pacing)
+    // 1. Faction-aware streaming production (respects side.loadout & dynamic sector-scaled unitLimit)
     const maxBotQueue=Math.min(s.capacity,4)
-    const botMobileCap=Math.min(LIMIT,10)
+    const botMobileCap=s.unitLimit
     const canSustain=s.demand<s.income*0.95||s.cash>s.storage*.62
     const hasLoadout=k=>s.loadout.includes(k)
     if(s.queue.length<maxBotQueue&&canSustain&&s.efficiency>=.8&&ours.length+s.queue.filter(mobile).length<botMobileCap){
@@ -1268,7 +1277,7 @@ export class Game{
       pickups,drones,
       markers:this.markers.filter(k=>this.isAlly(team,k.team)).map(({id,team,kind,x,z})=>({id,team,kind,x,z})),
       supply:Math.floor(s.cash),storage:s.storage,income:round(s.income),
-      demand:round(s.demand),drain:round(s.drain),efficiency:round(s.efficiency),capacity:s.capacity,
+      demand:round(s.demand),drain:round(s.drain),efficiency:round(s.efficiency),capacity:s.capacity,unitLimit:s.unitLimit,
       spawnPoint:s.spawnPoint,spawnUnit:s.spawnUnit,rallies:s.rallies,
       queue:s.queue.map((q,i)=>({
         kind:q.kind,spent:Math.round(q.spent),cost:q.cost,drain:q.drain,left:round(q.left),active:i<s.capacity,
