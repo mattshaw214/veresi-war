@@ -1,17 +1,18 @@
 import {BASES,SIZE,clamp,distance,height} from './world.js'
-import {TYPES,ECON,LIMIT,GUN_LIMIT,BOMB,DRONE} from './rules.js'
+import {TYPES,ECON,LIMIT,GUN_LIMIT,BOMB,DRONE,LOADOUT_SLOTS,DEFAULT_LOADOUT,RECOMMENDED_LOADOUT,VEHICLE_ORDER,validLoadout} from './rules.js'
 import {icon,shield,vehicle} from './art.js'
 import {MapView} from './map.js'
 import {Drive} from './drive.js'
 
 const $=id=>document.getElementById(id)
 const SEAT_KEY='veresi.seat'
+const LOADOUT_KEY='veresi.loadout'
 const BONUS=[
   '115/s base income · 3 build lines',
   'Warned area artillery barrage',
   'High-ground long-range spotting'
 ]
-const SHORT_NAME={tank:'Medium',scout:'Scout',heavy:'Heavy',gun:'Bunker'}
+const SHORT_NAME=Object.fromEntries(VEHICLE_ORDER.map(k=>[k,TYPES[k].shortName||TYPES[k].name]))
 const TEAM_COLOR=['#418fc1','#dc6047','#4da27b']
 
 const delta=a=>Math.atan2(Math.sin(a),Math.cos(a))
@@ -150,7 +151,7 @@ class Sound{
     const sc=clamp(scale||1,0.7,2.0)
     const airCut=clamp(1-distFrac*0.55,0.38,1)
 
-    if(kind==='shot'||kind==='boom'||kind==='hit'||kind==='collapse'){
+    if(kind==='shot'||kind==='boom'||kind==='hit'||kind==='collapse'||kind==='mg'||kind==='rocket'){
       const noiseSrc=(buf,dur,at=t)=>{
         const s=ctx.createBufferSource()
         s.buffer=buf
@@ -164,7 +165,34 @@ class Sound{
         const p=ctx.createStereoPanner();p.pan.value=val;return p
       }
 
-      if(kind==='shot'){
+      if(kind==='mg'){
+        // Crisp rapid-fire helicopter chin machine gun bark
+        const pop=noiseSrc(this.whiteBuf,0.065)
+        const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.setValueAtTime(1650*airCut,t);bp.Q.value=1.1
+        const g=ctx.createGain();g.gain.setValueAtTime(gain*0.52*boost,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.06)
+        pop.connect(bp).connect(makeShaper()).connect(g).connect(dest)
+
+        const th=ctx.createOscillator(),tg=ctx.createGain()
+        th.type='triangle';th.frequency.setValueAtTime(240,t);th.frequency.exponentialRampToValueAtTime(68,t+0.05)
+        tg.gain.setValueAtTime(gain*0.42*boost,t);tg.gain.exponentialRampToValueAtTime(0.001,t+0.055)
+        th.connect(tg).connect(dest);th.start(t);th.stop(t+0.06)
+      }else if(kind==='rocket'){
+        // Twin missile pod ignition pop + rocket motor whoosh
+        const whoosh=noiseSrc(this.pinkBuf,0.52)
+        const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.Q.value=1.4
+        bp.frequency.setValueAtTime(620*airCut,t)
+        bp.frequency.exponentialRampToValueAtTime(2300*airCut,t+0.14)
+        bp.frequency.exponentialRampToValueAtTime(520*airCut,t+0.5)
+        const wg=ctx.createGain()
+        wg.gain.setValueAtTime(0.001,t)
+        wg.gain.linearRampToValueAtTime(gain*0.88*boost,t+0.025)
+        wg.gain.exponentialRampToValueAtTime(0.001,t+0.52)
+        whoosh.connect(bp).connect(makeShaper()).connect(wg).connect(dest)
+        if(this.reverb){
+          const ws=ctx.createGain();ws.gain.value=0.32
+          wg.connect(ws).connect(this.reverb)
+        }
+      }else if(kind==='shot'){
         // 1. Sharp supersonic cannon crack
         const crack=noiseSrc(this.whiteBuf,0.12)
         const hp=ctx.createBiquadFilter();hp.type='bandpass';hp.frequency.setValueAtTime(2100*airCut,t);hp.Q.value=0.7
@@ -385,7 +413,9 @@ let reconnectDelay=500
 let intentionalClose=false
 let resuming=false
 
-let screen='home' // 'home' | 'enter' | 'joining' | 'lobby' | 'battle'
+let screen='home' // 'home' | 'armory' | 'enter' | 'joining' | 'lobby' | 'battle'
+let armoryReturn='home' // 'home' | 'solo' | 'lobby'
+let armoryCategory='all'
 let selectedTeam=0
 let homeMode='ffa' // 'ffa' | 'coop'
 let homeSoloEnemy=2 // solo opponent index in 2v1 co-op on Home screen
@@ -393,7 +423,21 @@ let inspectInfo=null // {code, seats:[bool,bool,bool], groups?:[0,1,2]}
 let seat=null // {team, token, host, code, lanUrl, solo}
 let lobbySeats=[false,false,false]
 let lobbyGroups=[0,1,2]
+let lobbyLoadouts=[null,null,null]
 let connectedSeats=[false,false,false]
+
+function loadSavedLoadout(){
+  try{
+    const raw=localStorage.getItem(LOADOUT_KEY)
+    const parsed=raw?JSON.parse(raw):null
+    if(validLoadout(parsed))return parsed
+  }catch{}
+  return [...RECOMMENDED_LOADOUT]
+}
+function saveLoadout(list){
+  try{localStorage.setItem(LOADOUT_KEY,JSON.stringify(list))}catch{}
+}
+let playerLoadout=loadSavedLoadout()
 
 const isCoopGroups=g=>Array.isArray(g)&&new Set(g).size===2
 const soloIndexInGroups=g=>[0,1,2].find(i=>g.filter(v=>v===g[i]).length===1)??2
@@ -438,6 +482,7 @@ let pitch=-0.08
 let zoomScope=false
 let keys=new Set()
 let fireQueued=false
+let altFireQueued=false
 let mouseDownWorld=false
 let lastInputAt=0
 let labelPool=[]
@@ -464,9 +509,16 @@ function releaseLock(){
   }
 }
 
+function drivenUnit(){
+  if(!currState||currState.driving==null)return null
+  return currState.units.find(u=>u.id===currState.driving)||null
+}
+
 function updateDriveHelp(){
   const observing=currState?.driving==null&&spectateId!=null
   const flying=!!currState?.flying
+  const u=drivenUnit()
+  const isHeli=!observing&&!flying&&!!(u&&TYPES[u.kind]?.air)
   const lockHint=pointerLocked
     ?'Esc &nbsp; Unlock mouse'
     :'<b style="color:var(--gold)">Click screen to lock mouse</b>'
@@ -474,7 +526,9 @@ function updateDriveHelp(){
     ?`OBSERVER &nbsp;·&nbsp; Mouse &nbsp; Orbit　·　Shift &nbsp; Zoom　·　N &nbsp; Next Tank　·　Tab &nbsp; Map　·　${lockHint}`
     :flying
       ?`DRONE &nbsp;·&nbsp; WASD &nbsp; Fly/Strafe　·　Mouse &nbsp; Aim &amp; Dive　·　G / Tab &nbsp; Recall　·　${lockHint}`
-      :`WASD &nbsp; Drive　·　Mouse &nbsp; Aim　·　Click/Space &nbsp; Fire　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
+      :isHeli
+        ?`GUNSHIP &nbsp;·&nbsp; WASD &nbsp; Fly/Strafe　·　E/C &nbsp; Alt　·　Click/Space &nbsp; MG　·　Right-Click/Q &nbsp; Missiles　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
+        :`WASD &nbsp; Drive　·&nbsp; Mouse &nbsp; Aim　·　Click/Space &nbsp; Fire　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
 }
 
 document.addEventListener('pointerlockchange',()=>{
@@ -550,22 +604,128 @@ function renderCoopPicker(){
   sel.value=String(homeSoloEnemy)
 }
 
-// Build production buttons once (Total Annihilation streaming: show /s drain + total cost)
-function initProductionButtons(){
+// Build production buttons dynamically from the player's active army loadout
+function renderProductionButtons(loadout){
+  const list=validLoadout(loadout)?loadout:DEFAULT_LOADOUT
   const container=$('builds')
-  container.innerHTML=Object.entries(TYPES).map(([kind,t])=>
-    `<button type="button" data-build="${kind}" title="${t.name}: ${t.drain}/s for ${t.seconds}s (${t.cost} total)">
+  const key=list.join(',')
+  if(container.dataset.key===key)return
+  container.dataset.key=key
+  container.innerHTML=list.map(kind=>{
+    const t=TYPES[kind]
+    return `<button type="button" data-build="${kind}" title="${t.name}: ${t.drain}/s for ${t.seconds}s (${t.cost} total)">
       ${vehicle(kind)}
       <span>${SHORT_NAME[kind]}</span>
       <b>-${t.drain}/s</b>
       <small>${t.cost} · ${t.seconds}s</small>
     </button>`
-  ).join('')
+  }).join('')
+}
+
+function renderArmorySummaries(){
+  const chips=playerLoadout.map(k=>`<span class="armory-chip">${vehicle(k)}<span>${SHORT_NAME[k]}</span></span>`).join('')
+  const countTxt=`${playerLoadout.length} / ${LOADOUT_SLOTS} · Change`
+  if($('homeArmoryIcons')){$('homeArmoryIcons').innerHTML=chips;$('homeArmoryCount').textContent=countTxt}
+  if($('lobbyArmoryIcons')){$('lobbyArmoryIcons').innerHTML=chips;$('lobbyArmoryCount').textContent=countTxt}
+}
+
+function openArmory(mode='home'){
+  armoryReturn=mode
+  screen='armory'
+  updateHomeView()
+  renderArmory()
+}
+
+function renderArmory(){
+  const hasGround=playerLoadout.some(k=>!TYPES[k].fixed&&!TYPES[k].air)
+  const ok=validLoadout(playerLoadout)
+  $('armoryCount').textContent=`${playerLoadout.length} / ${LOADOUT_SLOTS} Selected`
+  for(const btn of $('armoryFilters').querySelectorAll('[data-cat]')){
+    btn.classList.toggle('active',btn.dataset.cat===armoryCategory)
+  }
+  const slotHtml=[]
+  for(let i=0;i<LOADOUT_SLOTS;i++){
+    const k=playerLoadout[i]
+    if(k){
+      slotHtml.push(`<button type="button" class="deck-slot" data-remove="${k}" title="Remove ${TYPES[k].name}">${vehicle(k)}<span>${SHORT_NAME[k]}</span></button>`)
+    }else{
+      slotHtml.push(`<span class="deck-slot empty">Slot ${i+1}</span>`)
+    }
+  }
+  $('deckSlots').innerHTML=slotHtml.join('')
+
+  const maxHp=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].hp))
+  const maxSpd=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].speed))
+  const maxRng=Math.max(...VEHICLE_ORDER.map(k=>Math.max(TYPES[k].range,TYPES[k].altRange||0)))
+  const maxSght=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].sight))
+  const dpsOf=t=>t.damage/t.reload+(t.altDamage?t.altDamage/t.altReload:0)
+  const maxDps=Math.max(...VEHICLE_ORDER.map(k=>dpsOf(TYPES[k])))
+
+  const filtered=VEHICLE_ORDER.filter(k=>armoryCategory==='all'||TYPES[k].category===armoryCategory)
+  const atMax=playerLoadout.length>=LOADOUT_SLOTS
+  const supportsHas=typeof CSS!=='undefined'&&CSS.supports?.('selector(:has(*))')
+
+  $('armoryGrid').innerHTML=filtered.map(kind=>{
+    const t=TYPES[kind]
+    const checked=playerLoadout.includes(kind)
+    const disabled=!checked&&atMax
+    const dps=dpsOf(t)
+    const fpLabel=t.altDamage?`MG + ${t.altDamage} Rkt`:`${t.damage} / ${t.reload}s`
+    const spdLabel=t.speed?`${t.speed} m/s${t.air?' (Air)':''}`:'Fixed'
+    const rngVal=Math.max(t.range,t.altRange||0)
+    const bar=(val,max)=>`<span class="stat-bar"><i style="width:${Math.round(clamp(val/max,0.06,1)*100)}%"></i></span>`
+    return `<label class="unit-card${!supportsHas&&checked?' is-selected':''}">
+      <input type="checkbox" class="unit-check" value="${kind}"${checked?' checked':''}${disabled?' disabled':''}>
+      <div class="unit-card-top">
+        <div class="unit-art">${vehicle(kind)}</div>
+        <div class="unit-meta">
+          <div class="unit-tags">
+            <span class="unit-role">${t.role}</span>
+            ${t.badge?`<span class="unit-new">${t.badge}</span>`:''}
+          </div>
+          <h3>${t.name}</h3>
+          <span class="unit-strength">${t.strengths}</span>
+        </div>
+        <span class="unit-picked" aria-hidden="true">${icon('check')}</span>
+      </div>
+      <p class="unit-desc">${t.description}</p>
+      <div class="unit-cost-strip">
+        <div><small>Cost</small><strong class="gold-txt">${t.cost.toLocaleString()}</strong></div>
+        <div><small>Drain</small><strong>-${t.drain}/s</strong></div>
+        <div><small>Build</small><strong>${t.seconds}s</strong></div>
+      </div>
+      <div class="unit-stats">
+        <div class="stat-row"><span>Armor</span>${bar(t.hp,maxHp)}<b>${t.hp} HP</b></div>
+        <div class="stat-row"><span>Power</span>${bar(dps,maxDps)}<b>${fpLabel}</b></div>
+        <div class="stat-row"><span>Speed</span>${bar(t.speed,maxSpd)}<b>${spdLabel}</b></div>
+        <div class="stat-row"><span>Range</span>${bar(rngVal,maxRng)}<b>${rngVal}m</b></div>
+        <div class="stat-row"><span>Optics</span>${bar(t.sight,maxSght)}<b>${t.sight}m</b></div>
+      </div>
+      <div class="unit-abilities">${t.abilities.map(a=>`<span>${a}</span>`).join('')}</div>
+    </label>`
+  }).join('')
+
+  const notice=$('armoryNotice')
+  notice.classList.toggle('warn',!ok)
+  if(!hasGround){
+    notice.textContent='Include at least 1 ground tank or scout so your army can capture sectors and factories.'
+  }else if(playerLoadout.length<LOADOUT_SLOTS){
+    notice.textContent=`You can pick ${LOADOUT_SLOTS-playerLoadout.length} more vehicle${LOADOUT_SLOTS-playerLoadout.length===1?'':'s'}, or deploy with ${playerLoadout.length}.`
+  }else{
+    notice.textContent=`Deck full (${LOADOUT_SLOTS}/${LOADOUT_SLOTS}). Uncheck a vehicle to swap in another.`
+  }
+  const confirmBtn=$('armoryConfirm')
+  confirmBtn.disabled=!ok
+  confirmBtn.innerHTML=armoryReturn==='solo'
+    ?`${icon('play')}Launch Battle`
+    :`${icon('check')}Save Loadout`
 }
 
 function updateHomeView(){
   const inBattle=screen==='battle'
-  $('home').hidden=inBattle
+  const inArmory=screen==='armory'
+  $('home').hidden=inBattle||inArmory
+  $('armory').hidden=!inArmory
   if(!inBattle){
     $('command').hidden=true
     $('wheel').hidden=true
@@ -582,8 +742,9 @@ function updateHomeView(){
         :`Join room ${inspectInfo.code}`)
       :'Choose your village'
     renderVillages()
+    renderArmorySummaries()
     if(screen==='lobby'&&seat)renderLobby()
-    const panelW=$('home').getBoundingClientRect().width
+    const panelW=inArmory?0:$('home').getBoundingClientRect().width
     map.fit(window.innerWidth>545?panelW:0)
   }
   $('econBtn').hidden=!inBattle
@@ -620,8 +781,11 @@ function renderLobby(){
     const pill=coop
       ?`<button type="button" class="ally-pill ${i===soloIdx?'solo':'ally'}" data-solo="${i}"${isHost?'':' disabled'} title="${isHost?'Click to swap this village between Allied (2) and Solo (1)':'Team assignment'}">${i===soloIdx?'Solo (1)':'Allied (2)'}</button>`
       :''
-    return `<div class="player">${shield(i)}<span>${b.name}</span>${pill}<small>${tag}</small></div>`
+    const deck=human&&validLoadout(lobbyLoadouts[i])?lobbyLoadouts[i]:null
+    const deckIcons=deck?`<span class="roster-loadout" title="Army: ${deck.map(k=>SHORT_NAME[k]).join(', ')}">${deck.map(k=>vehicle(k)).join('')}</span>`:''
+    return `<div class="player">${shield(i)}<span>${b.name}${deckIcons}</span>${pill}<small>${tag}</small></div>`
   }).join('')
+  renderArmorySummaries()
   const base=seat.lanUrl||location.origin
   const link=`${base}/?room=${seat.code}`
   $('invite').value=link
@@ -847,11 +1011,14 @@ function handleMessage(m){
     seat.host=m.host
     lobbySeats=m.seats
     lobbyGroups=m.groups||[0,1,2]
+    lobbyLoadouts=m.loadouts||[null,null,null]
+    if(validLoadout(lobbyLoadouts[seat.team]))playerLoadout=[...lobbyLoadouts[seat.team]]
     currState=prevState=interpState=null
     resultShownFor=null
     if($('result').open)$('result').close()
-    screen='lobby'
+    if(screen!=='armory')screen='lobby'
     updateHomeView()
+    if(screen==='armory')renderArmory()
     return
   }
 
@@ -1094,11 +1261,12 @@ function updateHUD(){
   $('setRally').innerHTML=`${icon('flag')}${placeMode==='rally'?'Click map':(hasRally?'Move rally':'Rally')}`
   $('clearRally').hidden=!hasRally
 
-  // Production panel (TA streaming: queue anytime within unit/queue caps)
+  // Production panel (TA streaming: render active loadout buttons, queue anytime within caps)
+  renderProductionButtons(currState.loadout)
   $('count').textContent=`${mobiles.length+queuedMobile}/${LIMIT} units · ${guns.length+queuedGuns}/${GUN_LIMIT} guns · ${activeLines}/${cap} lines`
   for(const btn of $('builds').querySelectorAll('[data-build]')){
     const kind=btn.dataset.build
-    const fixed=kind==='gun'
+    const fixed=!!TYPES[kind]?.fixed
     const atCap=fixed?(guns.length+queuedGuns>=GUN_LIMIT):(mobiles.length+queuedMobile>=LIMIT)
     btn.disabled=mySide.out||currState.queue.length>=ECON.maxQueue||atCap
     btn.classList.toggle('gold',placeMode==='gun'&&fixed)
@@ -1155,11 +1323,16 @@ function updateHUD(){
     const myDrone=flying?(currState.drones||[]).find(d=>d.team===team):null
     if(u){
       const kmh=Math.round(Math.abs(u.speed)*3.6)
+      const isHeli=!!TYPES[u.kind]?.air
+      const altTxt=isHeli?` · Alt ${Math.round(u.alt||18)}m`:''
+      const weapTxt=isHeli
+        ?`MG ${u.reload>0?`${u.reload.toFixed(1)}s`:'Ready'} · Missiles ${(u.altReload||0)>0?`${u.altReload.toFixed(1)}s`:'Ready'}`
+        :(u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready')
       $('driver').innerHTML=observing
-        ?`${shield(u.team)}<div><h2>OBSERVER · ${BASES[u.team].name} ${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h · Read-only</small></div>`
+        ?`${shield(u.team)}<div><h2>OBSERVER · ${BASES[u.team].name} ${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h${altTxt} · Read-only</small></div>`
         :flying&&myDrone
           ?`${shield(team)}<div><h2>KAMIKAZE DRONE</h2><small>Alt ${Math.max(4,Math.round(myDrone.y-height(myDrone.x,myDrone.z)))}m · ${Math.max(0,myDrone.left??0).toFixed(1)}s left · Tank HP ${u.hp}/${u.maxHp}</small></div>`
-          :`${shield(team)}<div><h2>${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h · ${u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready'}</small></div>`
+          :`${shield(team)}<div><h2>${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h${altTxt} · ${weapTxt}</small></div>`
       if(!observing){
         const bombs=currState.bombs??0
         const bombCd=currState.bombCooldown??0
@@ -1173,7 +1346,9 @@ function updateHUD(){
           $('droneReticle').querySelector('small').textContent=`${Math.max(0,myDrone.left??0).toFixed(1)}s`
         }else{
           const retSmall=$('reticle').querySelector('small')
-          retSmall.textContent=u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY')
+          retSmall.textContent=isHeli
+            ?((u.altReload||0)>0?`MISSILES ${u.altReload.toFixed(1)}s`:'MG + MISSILES')
+            :(u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY'))
           $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
         }
       }
@@ -1267,25 +1442,26 @@ function renderInfoModal(){
     <p style="font-size:12.5px;color:var(--dim);margin:0">${neutralSectors.length?`${neutralSectors.length} neutral white supply ${neutralSectors.length===1?'sector':'sectors'} available (${neutralSectors.map(p=>p.name).join(', ')}) — each adds +${ECON.sectorIncome}/s, +${ECON.sectorStorage} storage, and +${ECON.sectorCapacity} build line.`:'All supply sectors are currently claimed.'}</p>
   `
 
-  // Tab 2: Unit specs table
+  // Tab 2: Unit specs table (marks active army loadout vehicles)
+  const activeDeck=new Set(currState.loadout||DEFAULT_LOADOUT)
   $('infoUnits').innerHTML=`
     <table class="info-table">
-      <thead><tr><th>Unit</th><th class="num">Draw</th><th class="num">Total</th><th class="num">Time</th><th class="num">HP</th><th class="num">Speed</th><th class="num">Range</th><th class="num">Sight</th><th class="num">Dmg / Reload</th></tr></thead>
+      <thead><tr><th>Unit</th><th class="num">Draw</th><th class="num">Total</th><th class="num">Time</th><th class="num">HP</th><th class="num">Speed</th><th class="num">Range</th><th class="num">Sight</th><th class="num">Weapons</th></tr></thead>
       <tbody>
-        ${Object.values(TYPES).map(t=>`<tr>
-          <td><strong>${t.name}</strong></td>
+        ${VEHICLE_ORDER.map(k=>{const t=TYPES[k];const weap=t.altDamage?`${t.damage}/${t.reload}s + ${t.altDamage} Rkt`:`${t.damage} / ${t.reload}s`;return `<tr>
+          <td><strong>${t.name}</strong>${activeDeck.has(k)?' <span class="pill good">Deck</span>':''}</td>
           <td class="num">-${t.drain}/s</td>
           <td class="num">${t.cost}</td>
           <td class="num">${t.seconds}s</td>
           <td class="num">${t.hp}</td>
-          <td class="num">${t.speed?`${t.speed} m/s`:'Fixed'}</td>
-          <td class="num">${t.range}m</td>
+          <td class="num">${t.speed?`${t.speed} m/s${t.air?' (Air)':''}`:'Fixed'}</td>
+          <td class="num">${Math.max(t.range,t.altRange||0)}m</td>
           <td class="num">${t.sight}m</td>
-          <td class="num">${t.damage} / ${t.reload}s</td>
-        </tr>`).join('')}
+          <td class="num">${weap}</td>
+        </tr>`}).join('')}
       </tbody>
     </table>
-    <p style="font-size:12.5px;color:var(--dim);margin:0">Paved roads boost vehicle speed (+20% main roads like Dózsa György út &amp; Fő út, +13% tertiary, +7% streets). Flanking shots deal +13% side / +32% rear damage. Canceling a build refunds 50% of invested supply.</p>
+    <p style="font-size:12.5px;color:var(--dim);margin:0">Paved roads boost ground vehicle speed (+20% main roads, +13% tertiary, +7% streets). Gunship helicopters fly over water and rooftops with twin weapon systems, while ground vehicles capture points. Canceling a build refunds 50% of invested supply.</p>
   `
 
   // Tab 3: Villages & Map Points
@@ -1330,7 +1506,8 @@ function buildInterpolatedState(now){
       x:p.x+(u.x-p.x)*alpha,
       z:p.z+(u.z-p.z)*alpha,
       yaw:lerpAngle(p.yaw,u.yaw,alpha),
-      turret:lerpAngle(p.turret,u.turret,alpha)
+      turret:lerpAngle(p.turret,u.turret,alpha),
+      ...(u.alt!=null&&p.alt!=null?{alt:p.alt+(u.alt-p.alt)*alpha}:{})
     }
   })
   const prevDroneByTeam=new Map((prevState.drones||[]).map(d=>[d.team,d]))
@@ -1403,13 +1580,20 @@ function sendDriveInput(force=false){
   if(currState.flying){
     const strafe=(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0)
     fireQueued=false
+    altFireQueued=false
     send({type:'droneInput',aim:aimYaw,pitch,throttle,strafe})
     return
   }
+  const u=drivenUnit()
+  const isHeli=!!(u&&TYPES[u.kind]?.air)
   const turn=(keys.has('KeyA')||keys.has('ArrowLeft')?1:0)-(keys.has('KeyD')||keys.has('ArrowRight')?1:0)
+  const strafe=isHeli?(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0):0
+  const climb=isHeli?(keys.has('KeyE')?1:0)-(keys.has('KeyC')?1:0):0
   const fire=fireQueued||mouseDownWorld||keys.has('Space')
+  const altFire=isHeli&&(altFireQueued||keys.has('KeyQ'))
   fireQueued=false
-  send({type:'input',aim:aimYaw,pitch,turn,throttle,fire})
+  altFireQueued=false
+  send({type:'input',aim:aimYaw,pitch,turn,throttle,strafe,climb,fire,altFire})
 }
 
 function startSpectate(id){
@@ -1574,16 +1758,81 @@ $('roster').addEventListener('click',e=>{
   send({type:'mode',groups:groupsWithSolo(nextSolo)})
 })
 
+$('homeArmory').addEventListener('click',()=>{sfx.unlock();openArmory('home')})
+$('lobbyArmory').addEventListener('click',()=>{sfx.unlock();openArmory('lobby')})
+
+$('armoryFilters').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-cat]')
+  if(!btn)return
+  armoryCategory=btn.dataset.cat
+  renderArmory()
+})
+
+for(const btn of document.querySelectorAll('[data-preset]')){
+  btn.addEventListener('click',()=>{
+    playerLoadout=btn.dataset.preset==='air'?[...RECOMMENDED_LOADOUT]:[...DEFAULT_LOADOUT]
+    saveLoadout(playerLoadout)
+    renderArmory()
+    renderArmorySummaries()
+  })
+}
+
+$('deckSlots').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-remove]')
+  if(!btn)return
+  playerLoadout=playerLoadout.filter(k=>k!==btn.dataset.remove)
+  saveLoadout(playerLoadout)
+  renderArmory()
+  renderArmorySummaries()
+})
+
+$('armoryGrid').addEventListener('change',e=>{
+  const cb=e.target.closest('.unit-check')
+  if(!cb)return
+  const kind=cb.value
+  if(cb.checked){
+    if(!playerLoadout.includes(kind)&&playerLoadout.length<LOADOUT_SLOTS){
+      playerLoadout=[...playerLoadout,kind]
+    }
+  }else{
+    playerLoadout=playerLoadout.filter(k=>k!==kind)
+  }
+  saveLoadout(playerLoadout)
+  renderArmory()
+  renderArmorySummaries()
+})
+
+$('armoryBack').addEventListener('click',()=>{
+  screen=armoryReturn==='lobby'&&seat?'lobby':'home'
+  updateHomeView()
+})
+
+$('armoryConfirm').addEventListener('click',()=>{
+  sfx.unlock()
+  if(!validLoadout(playerLoadout))return
+  saveLoadout(playerLoadout)
+  if(armoryReturn==='solo'){
+    const groups=homeMode==='coop'?groupsWithSolo(homeSoloEnemy):[0,1,2]
+    send({type:'create',team:selectedTeam,solo:true,groups,loadout:playerLoadout})
+  }else if(armoryReturn==='lobby'&&seat){
+    send({type:'loadout',loadout:playerLoadout})
+    screen='lobby'
+    updateHomeView()
+  }else{
+    screen='home'
+    updateHomeView()
+  }
+})
+
 $('solo').addEventListener('click',()=>{
   sfx.unlock()
-  const groups=homeMode==='coop'?groupsWithSolo(homeSoloEnemy):[0,1,2]
-  send({type:'create',team:selectedTeam,solo:true,groups})
+  openArmory('solo')
 })
 
 $('create').addEventListener('click',()=>{
   sfx.unlock()
   const groups=homeMode==='coop'?groupsWithSolo(homeSoloEnemy):[0,1,2]
-  send({type:'create',team:selectedTeam,solo:false,groups})
+  send({type:'create',team:selectedTeam,solo:false,groups,loadout:playerLoadout})
 })
 
 $('join').addEventListener('click',()=>{
@@ -1613,7 +1862,7 @@ for(const backBtn of document.querySelectorAll('.back')){
 $('claim').addEventListener('click',()=>{
   sfx.unlock()
   if(!inspectInfo)return
-  send({type:'join',code:inspectInfo.code,team:selectedTeam})
+  send({type:'join',code:inspectInfo.code,team:selectedTeam,loadout:playerLoadout})
 })
 
 $('copy').addEventListener('click',copyInvite)
@@ -1962,8 +2211,14 @@ window.addEventListener('pointerdown',e=>{
       sendDriveInput(true)
     }
   }else if(e.button===2&&!currState.flying){
-    zoomScope=!zoomScope
-    updateHUD()
+    const u=drivenUnit()
+    if(!observing&&u&&TYPES[u.kind]?.altDamage){
+      altFireQueued=true
+      sendDriveInput(true)
+    }else{
+      zoomScope=!zoomScope
+      updateHUD()
+    }
   }
 })
 worldCanvas.addEventListener('click',()=>{
@@ -1976,8 +2231,10 @@ window.addEventListener('pointerup',e=>{
 window.addEventListener('mousemove',e=>{
   if(!currState||(currState.driving==null&&spectateId==null))return
   const sens=zoomScope?0.0011:0.0024
-  const pMin=currState.flying?DRONE.pitchMin:-0.48
-  const pMax=currState.flying?DRONE.pitchMax:0.28
+  const u=drivenUnit()
+  const isHeli=!currState.flying&&!!(u&&TYPES[u.kind]?.air)
+  const pMin=currState.flying?DRONE.pitchMin:isHeli?-1.05:-0.48
+  const pMax=currState.flying?DRONE.pitchMax:isHeli?0.55:0.28
   if(document.pointerLockElement){
     // Ignore occasional OS cursor-warp spikes right after lock/unlock
     if(Math.abs(e.movementX)<300&&Math.abs(e.movementY)<300){
@@ -2005,6 +2262,11 @@ function isTyping(){
 
 window.addEventListener('keydown',e=>{
   if(isTyping())return
+  if(screen==='armory'&&e.code==='Escape'){
+    e.preventDefault()
+    $('armoryBack').click()
+    return
+  }
   if($('manual').open||$('result').open||$('info').open){
     if(e.code==='KeyI'&&$('info').open)$('info').close()
     return
@@ -2057,12 +2319,23 @@ window.addEventListener('keydown',e=>{
         sendDriveInput(true)
         return
       }
+      if(e.code==='KeyQ'&&!currState.flying){
+        const u=drivenUnit()
+        if(u&&TYPES[u.kind]?.altDamage){
+          e.preventDefault()
+          sfx.unlock()
+          altFireQueued=true
+          keys.add(e.code)
+          sendDriveInput(true)
+          return
+        }
+      }
       if((e.code==='ShiftLeft'||e.code==='ShiftRight')&&!currState.flying){
         zoomScope=true
         updateHUD()
         return
       }
-      if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)){
+      if(['KeyW','KeyA','KeyS','KeyD','KeyE','KeyC','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)){
         e.preventDefault()
         keys.add(e.code)
         sendDriveInput(true)
@@ -2142,7 +2415,8 @@ window.addEventListener('resize',()=>{
 })
 
 // Boot sequence
-initProductionButtons()
+renderProductionButtons(playerLoadout)
+renderArmorySummaries()
 updateHomeView()
 requestAnimationFrame(frame)
 

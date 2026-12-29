@@ -463,7 +463,114 @@ function gunBase(m,armor,team) {
   }
 }
 
+function heliModel(color,detail) {
+  const team=pigment(color,1.45)
+  const olive=pigment(0x525d42).lerp(pigment(color),.22)
+  const shade=pigment(olive,.68)
+  const canopy=0x233b44
+  const tipYellow=0xe9c94a
+  const rocketTip=0xc94a36
+  const body=new Model(), head=new Model(), barrelParts=new Model(), mainRotor=new Model(), tailRotor=new Model()
+
+  // 1. Twin arched steel landing skids (classic 1970s Huey silhouette)
+  for(const s of [-1,1]) {
+    const sx=s*1.45
+    body.rod(metal,[sx,0.14,-2.35],[sx,0.14,2.85],.078,8)
+    body.rod(metal,[sx,0.14,2.85],[sx,0.52,3.45],.074,8)
+    // Cross-struts up into fuselage belly
+    body.rod(dark,[sx,0.16,-1.15],[s*0.86,0.96,-1.05],.065,6)
+    body.rod(dark,[sx,0.16,1.35],[s*0.86,0.96,1.25],.065,6)
+  }
+
+  // 2. Sculpted Vietnam-era gunship fuselage + greenhouse nose canopy
+  body.loft(shade,ring(0.86,1.88,4.9,.28,0.1),ring(1.38,2.38,5.8,.36,0.35))
+  body.loft(olive,ring(1.38,2.38,5.8,.36,0.35),ring(2.42,2.08,4.9,.34,-0.05))
+  body.loft(olive,ring(2.42,2.08,4.9,.34,-0.05),ring(2.86,1.42,3.6,.24,-0.35))
+  // Rounded nose cone
+  body.loft(olive,ring(1.12,1.64,1.25,.25,3.35),ring(1.88,1.26,0.85,.22,3.55))
+  // Sloped tinted cockpit greenhouse glass & side cabin windows
+  body.box(canopy,0,2.14,2.82,1.52,0.88,1.28,-0.52,0,0)
+  for(const s of [-1,1]) {
+    body.box(canopy,s*1.08,1.98,1.72,0.12,0.72,1.55,0,0,s*0.14)
+    body.box(canopy,s*1.12,1.92,0.05,0.1,0.68,1.28,0,0,s*0.1)
+    // Team identity chevron stripe along fuselage sides
+    body.box(team,s*1.18,1.42,-0.55,0.08,0.32,2.65)
+    if(detail) {
+      // Sliding cargo door rails & steel window pillars
+      body.box(shade,s*1.15,1.98,0.86,0.09,0.78,0.14)
+      body.box(shade,s*1.14,1.98,2.45,0.09,0.78,0.12)
+      body.rod(metal,[s*1.2,2.32,-0.8],[s*1.2,2.32,0.8],.03)
+    }
+  }
+  // Overhead turbine engine cowling + exhaust nozzle
+  body.box(shade,0,2.92,-1.1,1.08,0.58,2.35)
+  body.cyl(dark,0,2.86,-2.45,0.34,0.65,10,'z')
+  body.cyl(metal,0,2.86,-2.72,0.28,0.14,10,'z')
+  // Rotor mast pedestal
+  body.cyl(metal,0,3.26,0.25,0.19,0.92,10)
+  body.cyl(dark,0,3.58,0.25,0.28,0.22,10)
+
+  // 3. Twin stub wings + side-mounted multi-tube Missile Launcher pods (from sketch)
+  for(const s of [-1,1]) {
+    // Stub wing pylon
+    body.box(olive,s*1.68,1.48,0.48,1.45,0.18,0.96,0,0,s*-0.08)
+    body.box(team,s*2.25,1.45,0.48,0.26,0.2,0.98)
+    // Boxy + tubular 7-rocket launcher pod slung under stub wing
+    const px=s*2.02, py=1.24, pz=0.72
+    body.box(shade,px,py,pz,0.66,0.54,2.08)
+    body.box(metal,px,py,pz+1.06,0.62,0.5,0.08)
+    body.box(dark,px,py,pz-1.06,0.58,0.46,0.08)
+    // Rocket tube openings & warhead tips on front face
+    const tubes=[[0,0],[-.17,.12],[.17,.12],[-.17,-.12],[.17,-.12],[0,.15],[0,-.15]]
+    for(const [tx,ty] of tubes) {
+      body.cyl(dark,px+tx,py+ty,pz+1.09,0.068,0.07,7,'z')
+      if(detail) body.cyl(rocketTip,px+tx,py+ty,pz+1.14,0.046,0.08,6,'z')
+    }
+  }
+
+  // 4. Long tapered Vietnam tail boom + horizontal fins + swept vertical fin
+  body.loft(olive,
+    [[-.52,1.52,-2.2],[-.52,2.52,-2.2],[.52,2.52,-2.2],[.52,1.52,-2.2]],
+    [[-.18,1.98,-7.15],[-.18,2.42,-7.15],[.18,2.42,-7.15],[.18,1.98,-7.15]])
+  // Horizontal stabilizers
+  body.box(olive,0,2.14,-5.45,2.25,0.12,0.62)
+  body.box(team,0,2.16,-5.68,2.1,0.14,0.16)
+  // Swept vertical tail fin + team flash
+  body.loft(olive,
+    [[-.14,2.05,-6.25],[-.14,2.05,-7.35],[.14,2.05,-7.35],[.14,2.05,-6.25]],
+    [[-.09,3.72,-6.95],[-.09,3.72,-7.75],[.09,3.72,-7.75],[.09,3.72,-6.95]])
+  body.box(team,0,3.15,-7.28,0.22,0.42,0.78)
+  body.cyl(metal,0.24,2.95,-7.32,0.14,0.34,8,'x')
+
+  // 5. Chin Machine Gun turret & barrel (moves with turret aim & pitch)
+  head.cyl(dark,0,0,0,0.36,0.38,10)
+  head.box(metal,0,-0.08,0.14,0.46,0.34,0.52)
+  barrelParts.cyl(metal,0,0,0.38,0.11,0.72,8,'z')
+  barrelParts.cyl(dark,0,0,1.08,0.072,1.65,8,'z')
+  barrelParts.cyl(rivet,0,0,1.82,0.095,0.22,8,'z')
+
+  // 6. Classic Huey 2-blade teetering main rotor + stabilizer bar
+  mainRotor.cyl(metal,0,0.04,0,0.26,0.26,10)
+  for(const s of [-1,1]) {
+    mainRotor.box(dark,0,0.06,s*3.05,0.34,0.055,5.85)
+    mainRotor.box(tipYellow,0,0.065,s*5.72,0.35,0.06,0.56)
+    // Signature Huey perpendicular flybar stabilizer
+    mainRotor.rod(metal,[0,0.22,0],[s*1.55,0.22,0],.038,6)
+    mainRotor.cyl(dark,s*1.58,0.22,0,0.08,0.18,6,'x')
+  }
+
+  // 7. Two-blade spinning tail rotor (spins around local X axis)
+  tailRotor.cyl(metal,0,0,0,0.11,0.12,8,'x')
+  for(const s of [-1,1]) {
+    tailRotor.box(dark,0.04,s*0.58,0,0.035,1.05,0.16)
+    tailRotor.box(rocketTip,0.045,s*1.02,0,0.04,0.18,0.17)
+  }
+
+  return [body.geometry(),head.geometry(),barrelParts.geometry(),mainRotor.geometry(),tailRotor.geometry()]
+}
+
 export function vehicleModel(kind,color,detail) {
+  if(kind==='heli') return heliModel(color,detail)
   const team=pigment(color,1.4), armor=pigment(0x7d8268).lerp(pigment(color),.315)
   const body=new Model(), head=new Model(), barrelParts=new Model()
   const heavy=kind==='heavy'||kind==='gun'

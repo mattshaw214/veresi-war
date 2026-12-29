@@ -545,19 +545,20 @@ export class MapView{
   drawEffects(ctx,state){
     for(const e of state.effects){
       const age=Math.max(0,state.time-e.at)
-      if(e.type==='shot'){
-        const k=clamp(1-age/0.45,0,1)
+      if(e.type==='shot'||e.type==='mg'||e.type==='rocket'){
+        const life=e.type==='mg'?0.26:e.type==='rocket'?0.6:0.45
+        const k=clamp(1-age/life,0,1)
         if(k<=0)continue
         ctx.save()
-        ctx.strokeStyle=`rgba(255,232,148,${k})`
-        ctx.lineWidth=2.3/this.zoom
+        ctx.strokeStyle=e.type==='rocket'?`rgba(255,152,64,${k})`:e.type==='mg'?`rgba(255,244,160,${k*0.85})`:`rgba(255,232,148,${k})`
+        ctx.lineWidth=(e.type==='rocket'?3.4:e.type==='mg'?1.5:2.3)/this.zoom
         ctx.beginPath()
         ctx.moveTo(e.x,e.z)
         ctx.lineTo(e.tx,e.tz)
         ctx.stroke()
-        ctx.fillStyle=`rgba(255,245,190,${k})`
+        ctx.fillStyle=e.type==='rocket'?`rgba(255,190,90,${k})`:`rgba(255,245,190,${k})`
         ctx.beginPath()
-        ctx.arc(e.x,e.z,5/this.zoom,0,Math.PI*2)
+        ctx.arc(e.x,e.z,(e.type==='mg'?3.2:5)/this.zoom,0,Math.PI*2)
         ctx.fill()
         ctx.restore()
       }else if(e.type==='hit'){
@@ -783,7 +784,54 @@ export class MapView{
       ctx.fill()
 
       // Hull
-      if(u.kind==='gun'){
+      if(u.kind==='heli'){
+        // Airborne shadow offset below the gunship
+        ctx.save()
+        ctx.translate(6,8)
+        ctx.rotate(-u.yaw)
+        ctx.fillStyle='rgba(12,18,15,0.34)'
+        ctx.beginPath()
+        ctx.ellipse(0,0,sz*0.65,sz*1.35,0,0,Math.PI*2)
+        ctx.fill()
+        ctx.restore()
+
+        // Fuselage + stub missile wings + tail boom
+        ctx.save()
+        ctx.rotate(-u.yaw)
+        ctx.fillStyle=fill
+        ctx.strokeStyle='#131c18'
+        ctx.lineWidth=1.6
+        // Stub missile wings
+        ctx.fillRect(-sz*1.25,-sz*0.1,sz*2.5,sz*0.42)
+        ctx.strokeRect(-sz*1.25,-sz*0.1,sz*2.5,sz*0.42)
+        // Tail boom & stabilizer
+        ctx.fillRect(-sz*0.18,-sz*1.55,sz*0.36,sz*1.3)
+        ctx.fillRect(-sz*0.6,-sz*1.48,sz*1.2,sz*0.22)
+        // Rounded Huey fuselage
+        ctx.beginPath()
+        ctx.ellipse(0,sz*0.28,sz*0.58,sz*0.95,0,0,Math.PI*2)
+        ctx.fill()
+        ctx.stroke()
+        // Cockpit canopy
+        ctx.fillStyle='#213b44'
+        ctx.beginPath()
+        ctx.ellipse(0,sz*0.72,sz*0.36,sz*0.34,0,0,Math.PI*2)
+        ctx.fill()
+        // Spinning overhead main rotor blades
+        const rot=(performance.now()*0.018+u.id)%(Math.PI*2)
+        ctx.rotate(rot)
+        ctx.strokeStyle='rgba(246,239,217,0.82)'
+        ctx.lineWidth=2.1
+        ctx.beginPath()
+        ctx.moveTo(-sz*1.55,0);ctx.lineTo(sz*1.55,0)
+        ctx.stroke()
+        ctx.strokeStyle='rgba(246,239,217,0.22)'
+        ctx.lineWidth=1.2
+        ctx.beginPath()
+        ctx.arc(0,0,sz*1.5,0,Math.PI*2)
+        ctx.stroke()
+        ctx.restore()
+      }else if(u.kind==='gun'){
         ctx.beginPath()
         for(let k=0;k<6;k++){
           const a=k*Math.PI/3
@@ -835,7 +883,8 @@ export class MapView{
         ctx.restore()
       }
 
-      // Turret & barrel
+      // Turret & barrel (skip tank turret draw for airborne helicopter)
+      if(u.kind!=='heli'){
       ctx.save()
       ctx.rotate(-u.turret)
       const barrelLen=sz*(u.kind==='heavy'?1.35:u.kind==='scout'?0.95:1.15)
@@ -859,6 +908,7 @@ export class MapView{
       ctx.lineWidth=1.4
       ctx.stroke()
       ctx.restore()
+      }
 
       // Health bar if damaged or selected
       if(u.hp<u.maxHp||isSel||isHover){

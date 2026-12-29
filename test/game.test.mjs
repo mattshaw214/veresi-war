@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Game,spotting} from '../game.mjs'
 import {BASES,SIZE,terrain,distance,walkable,lineOfSight,surfaceHeight,height} from '../public/world.js'
-import {TYPES,PICKUP,BOMB,DRONE} from '../public/rules.js'
+import {TYPES,PICKUP,BOMB,DRONE,validLoadout} from '../public/rules.js'
 import {pathTo,clear} from '../navigation.mjs'
 const play=(g,t)=>{for(let i=0;i<Math.round(t*20);i++)g.tick(.05)}
 const own=(g,s)=>g.units.filter(u=>u.team===s&&u.kind!=='gun')
@@ -402,4 +402,50 @@ test('kamikaze drone 3D flight, over-roof clearance, kamikaze blast, recall, tim
   play(g,0.05)
   assert.equal(g.sides[0].drone,null,'bot takeover drops active drone')
   assert.equal(g.sides[0].driving,null,'bot takeover clears driving')
+})
+
+test('custom army loadouts restrict production and Vietnam Gunship flies over water with twin weapons',()=>{
+  // Validation: must have 1..4 unique vehicles and at least one ground mobile unit
+  assert.equal(validLoadout(['tank','scout','heavy','heli']),true)
+  assert.equal(validLoadout(['heli','gun']),false,'requires at least one ground mobile unit to capture')
+  assert.equal(validLoadout(['tank','scout','heavy','gun','heli']),false,'cannot exceed 4 loadout slots')
+  assert.equal(validLoadout(['tank','tank']),false,'rejects duplicates')
+
+  const g=new Game([],7,[0,1,2],[['tank','scout','heli'],null,null])
+  assert.deepEqual(g.snapshot(0).loadout,['tank','scout','heli'])
+  // Starting force includes a Vietnam Gunship when heli is in loadout
+  const heli=own(g,0).find(u=>u.kind==='heli')
+  assert.ok(heli,'army with heli loadout starts with a Vietnam Gunship')
+  assert.equal(heli.alt,TYPES.heli.cruiseAlt)
+
+  // Loadout enforcement: team 0 can build heli, cannot build heavy or gun
+  assert.ok(g.command(0,{type:'build',kind:'heli'}))
+  assert.equal(g.command(0,{type:'build',kind:'heavy'}),false,'unit outside loadout cannot be built')
+  assert.equal(g.command(0,{type:'build',kind:'gun',x:BASES[0].x+80,z:BASES[0].z}),false,'bunker outside loadout cannot be built')
+
+  // Airborne RTS movement flies directly across impassable lake water without ground A*
+  const lake=[1920,2750]
+  assert.ok(g.command(0,{type:'order',ids:[heli.id],x:lake[0],z:lake[1]}))
+  assert.equal(heli.path.length,1,'helicopter plots direct air waypoint')
+
+  // Airborne units do NOT capture neutral points
+  const neutral=g.points[3]
+  place(heli,neutral.x,neutral.z)
+  play(g,2)
+  assert.equal(neutral.progress,0,'airborne helicopter cannot capture ground sectors')
+
+  // FPS helicopter piloting: flies, climbs/descends, fires chin MG & twin missile pods
+  const foe=own(g,1)[0]
+  place(heli,3000,3000)
+  place(foe,3000,3180)
+  const foeHpBefore=foe.hp
+  assert.ok(g.command(0,{type:'drive',id:heli.id}))
+  assert.ok(g.command(0,{type:'input',aim:0,pitch:-0.075,turn:0,throttle:1,strafe:0.5,climb:1,fire:true,altFire:true}))
+  play(g,0.2)
+  assert.ok(heli.z>3004,'helicopter flies forward in FPS')
+  assert.ok(heli.alt>TYPES.heli.cruiseAlt,'climb input raises helicopter altitude')
+  assert.ok(foe.hp<foeHpBefore,'chin MG and twin missile pods damage enemy target')
+  assert.ok(g.effects.some(e=>e.type==='mg'&&e.team===0),'emits chin machine gun effect')
+  assert.ok(g.effects.some(e=>e.type==='rocket'&&e.team===0),'emits twin missile pod rocket effect')
+  assert.ok(heli.altReload>0,'twin missile pod enters cooldown after salvo')
 })

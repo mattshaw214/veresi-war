@@ -39,11 +39,31 @@ export function shield(n){
   return '<svg viewBox="0 0 56 65" class="shield" aria-hidden="true"><defs><linearGradient id="'+id+'" x2=".35" y2="1"><stop stop-color="'+a+'"/><stop offset="1" stop-color="'+b+'"/></linearGradient></defs><path d="M1 5 28 1l27 4v27Q55 50 28 64 1 50 1 32Z" fill="#202820" stroke="#1b241f" stroke-width="2"/><path d="M3 6 28 3l25 3v26Q53 49 28 61 3 49 3 32Z" fill="url(#'+id+')" stroke="#e8dab4" stroke-width="2.3"/><path d="M6 9 28 6l22 3v22Q50 47 28 57 6 47 6 31Z" fill="none" stroke="#f8efcc" opacity=".58"/><g fill="#fff5d5">'+marks[n]+'</g><path fill="#fff" opacity=".08" d="M4 8 28 4v54Q4 47 4 32Z"/></svg>'
 }
 export function vehicle(kind){
+  if(kind==='heli'){
+    return '<svg class="vehicle" viewBox="0 0 52 34" fill="currentColor" aria-hidden="true">'
+      // Sweeping overhead main rotor & mast
+      +'<path d="M5 6.5h41v2H5zM25 8h3v4h-3z"/>'
+      // Tail boom, vertical fin & tail rotor
+      +'<path d="M2 12l3-4h3l-1 6h12v4H6l-3-2z"/>'
+      +'<circle cx="4.5" cy="11.5" r="2.8" fill="none" stroke="currentColor" stroke-width="1.3"/>'
+      // Classic Huey/Cobra rounded cabin fuselage
+      +'<path d="M18 11.5h15c5 0 9.5 3.2 11 7.2.4 1.2-.2 2.8-1.6 3.3H18l-2-3.5v-4.5z"/>'
+      // Tinted greenhouse canopy cutout
+      +'<path d="M31 13.3h4.5c2.8 0 5.3 1.7 6.3 4.2H31z" fill="#182523"/>'
+      // Side missile launcher pod (stub wing + tubes)
+      +'<rect x="23" y="18.2" width="11" height="4.2" rx="1" fill="#182523"/>'
+      +'<path d="M24.2 19.3h8.6v2h-8.6z" fill="currentColor" opacity=".88"/>'
+      // Chin machine gun barrel
+      +'<path d="M41.5 21.2l8.5 2-.5 1.7-8.5-2z"/>'
+      // Twin landing skids & struts
+      +'<path d="M21 22v5.5M34 22v5.5M16 28h25c1.6 0 2.7-.7 3.3-1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
+      +'</svg>'
+  }
   const body={
     tank:'M14 11H26L31 16H40L45 22H6L10 16H14ZM26 12V9L48 7V10Z',
     scout:'M16 12H26L30 17H37L43 22H8L12 17H16ZM25 12L45 10V12L25 14Z',
     heavy:'M9 10L13 7H29L35 15H42L48 22H3L7 15H11ZM26 8H50V12H26Z',
     gun:'M6 25V17L10 11H41L46 17V25L49 29H3ZM25 18L50 12V16L25 21Z'
   }[kind]
-  return '<svg class="vehicle" viewBox="0 0 52 34" fill="currentColor"><path d="'+body+'"/>'+(kind==='gun'?'<path d="M12 16h10v4H12z" fill="#182523"/>':'<rect x="6" y="24" width="39" height="7" rx="3.5"/><path d="M11 27.5h29" stroke="#1b2623" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 5"/>')+'</svg>'
+  return '<svg class="vehicle" viewBox="0 0 52 34" fill="currentColor" aria-hidden="true"><path d="'+body+'"/>'+(kind==='gun'?'<path d="M12 16h10v4H12z" fill="#182523"/>':'<rect x="6" y="24" width="39" height="7" rx="3.5"/><path d="M11 27.5h29" stroke="#1b2623" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 5"/>')+'</svg>'
 }

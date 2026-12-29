@@ -6,6 +6,7 @@ import path from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {WebSocketServer,WebSocket} from 'ws'
 import {Game,validGroups} from './game.mjs'
+import {DEFAULT_LOADOUT,validLoadout} from './public/rules.js'
 
 const root=path.dirname(fileURLToPath(import.meta.url))
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp'}
@@ -89,7 +90,12 @@ export async function startServer({port=8745,lan=false}={}){
   const url='http://127.0.0.1:'+boundPort
   const lanUrl=address?'http://'+address+':'+boundPort:null
   function lobby(r){
-    for(const s of r.seats)if(s?.socket)send(s.socket,{type:'lobby',host:r.host,code:r.code,seats:r.seats.map(v=>!!v?.socket),groups:r.groups})
+    for(const s of r.seats)if(s?.socket)send(s.socket,{
+      type:'lobby',host:r.host,code:r.code,
+      seats:r.seats.map(v=>!!v?.socket),
+      groups:r.groups,
+      loadouts:r.loadouts
+    })
   }
   function autoPairCoop(r){
     if(r.game||new Set(r.groups).size!==2)return
@@ -106,7 +112,7 @@ export async function startServer({port=8745,lan=false}={}){
   }
   function start(r){
     const bots=[0,1,2].filter(team=>!r.seats[team]?.socket)
-    r.game=new Game(bots,0,r.groups)
+    r.game=new Game(bots,0,r.groups,r.loadouts)
     pushState(r)
   }
   wss.on('connection',(socket,req)=>{
@@ -150,7 +156,11 @@ export async function startServer({port=8745,lan=false}={}){
           if(rooms.size>=32)return err('All rooms busy. Close unused games and retry.')
           let code
           do{code=randomBytes(3).toString('hex').toUpperCase()}while(rooms.has(code))
-          room={code,host:m.team,seats:[null,null,null],game:null,solo:!!m.solo,groups:validGroups(m.groups)?[...m.groups]:[0,1,2]}
+          room={
+            code,host:m.team,seats:[null,null,null],game:null,solo:!!m.solo,
+            groups:validGroups(m.groups)?[...m.groups]:[0,1,2],
+            loadouts:[null,null,null]
+          }
           rooms.set(code,room)
         }else if(['join','resume','inspect'].includes(m.type)){
           const existing=rooms.get(String(m.code).trim().toUpperCase())
@@ -177,6 +187,7 @@ export async function startServer({port=8745,lan=false}={}){
         team=m.team
         room.empty=null
         room.seats[team]={socket,token:randomBytes(20).toString('hex')}
+        room.loadouts[team]=validLoadout(m.loadout)?[...m.loadout]:[...DEFAULT_LOADOUT]
         // In a 2v1 Co-op lobby, automatically pair 2 human players together against the 1 bot
         autoPairCoop(room)
         welcome()
@@ -184,7 +195,12 @@ export async function startServer({port=8745,lan=false}={}){
         return
       }
       if(room.seats[team]?.socket!==socket)return
-      if(m.type==='mode'){
+      if(m.type==='loadout'){
+        if(room.game&&room.game.winner===null)return err('Cannot change army loadout mid-battle.')
+        if(!validLoadout(m.loadout))return err('Select 1–4 vehicles including at least one ground tank or scout.')
+        room.loadouts[team]=[...m.loadout]
+        lobby(room)
+      }else if(m.type==='mode'){
         if(team!==room.host)return err('Only the host can change match mode.')
         if(room.game&&room.game.winner===null)return err('Cannot change teams mid-battle.')
         if(m.mode==='ffa'){

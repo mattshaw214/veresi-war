@@ -1,5 +1,5 @@
 import {BASES,POINTS,SIZE,terrain,clamp,distance,height,lineOfSight,walkable,roadAt,houseIndexAt,housesNear} from './public/world.js'
-import {TYPES,ECON,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN,PICKUP,BOMB,DRONE} from './public/rules.js'
+import {TYPES,ECON,LIMIT,GUN_LIMIT,CAP_RADIUS,BUILD_RADIUS,AOE,COOLDOWN,PICKUP,BOMB,DRONE,DEFAULT_LOADOUT,validLoadout} from './public/rules.js'
 import {pathTo,dry} from './navigation.mjs'
 
 const validPoint=m=>Number.isFinite(m.x)&&Number.isFinite(m.z)&&m.x>=0&&m.z>=0&&m.x<=SIZE&&m.z<=SIZE
@@ -10,10 +10,21 @@ export function spotting(u){
   return TYPES[u.kind].sight + high*1.25 + (u.team===2?150+high*2:0)
 }
 const inRange=(a,b,r)=>(a.x-b.x)**2+(a.z-b.z)**2<=r*r
-const mobile=u=>u.kind!=='gun'
+const mobile=u=>!TYPES[u.kind]?.fixed
+const isAir=u=>!!TYPES[u.kind]?.air
 const roadBoost=[1,1.07,1.13,1.2]
 const round=n=>Math.round(n*100)/100
 const cooldownFor=u=>TYPES[u.kind].reload
+
+function startingRoster(loadout){
+  const has=k=>loadout.includes(k)
+  const ground=loadout.filter(k=>!TYPES[k].fixed&&!TYPES[k].air)
+  const primary=has('tank')?'tank':ground[0]||'tank'
+  const recon=has('scout')?'scout':primary
+  const air=loadout.find(k=>TYPES[k].air)
+  if(air)return [primary,primary,recon,air]
+  return [primary,primary,recon,primary]
+}
 
 export function validGroups(g){
   if(!Array.isArray(g)||g.length!==3||!g.every(n=>Number.isInteger(n)&&n>=0&&n<=2))return false
@@ -21,7 +32,7 @@ export function validGroups(g){
 }
 
 export class Game{
-  constructor(bots=[],seed=0,groups=[0,1,2]){
+  constructor(bots=[],seed=0,groups=[0,1,2],loadouts=null){
     this.time=0
     this.winner=null
     this.winnerGroup=null
@@ -39,7 +50,9 @@ export class Game{
     this.pickups=[]
     this.pickupRespawns=[]
     this.sides=BASES.map((p,i)=>({
-      team:i,bot:bots.includes(i),cash:ECON.startReserves,storage:ECON.baseStorage,
+      team:i,bot:bots.includes(i),
+      loadout:validLoadout(loadouts?.[i])?[...loadouts[i]]:[...DEFAULT_LOADOUT],
+      cash:ECON.startReserves,storage:ECON.baseStorage,
       income:ECON.baseIncome[i],demand:0,drain:0,efficiency:1,capacity:ECON.baseCapacity[i],
       spawnPoint:i,rallies:POINTS.map(()=>null),
       queue:[],out:false,driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:'',
@@ -47,7 +60,8 @@ export class Game{
     }))
     for(const [team,p] of BASES.entries()){
       const a=bearing(p,{x:3000,z:3000})
-      for(const [n,kind] of ['tank','tank','scout','tank'].entries()){
+      const roster=startingRoster(this.sides[team].loadout)
+      for(const [n,kind] of roster.entries()){
         const off=(n-1.5)*.8
         this.spawn(team,kind,p.x+Math.sin(a+off)*127,p.z+Math.cos(a+off)*127)
       }
@@ -74,10 +88,14 @@ export class Game{
     return a>=0&&b>=0&&this.groups[a]!==this.groups[b]
   }
   spawn(team,kind,x,z){
-    const p=dry(x,z)
-    const yaw=bearing(p,{x:3000,z:3000})
     const t=TYPES[kind]
-    const u={...p,id:++this.uid,team,kind,hp:t.hp,maxHp:t.hp,yaw,turret:yaw,path:[],focus:null,reload:0,speed:0,goal:null,target:null}
+    const p=t.air?{x:clamp(x,12,SIZE-12),z:clamp(z,12,SIZE-12)}:dry(x,z)
+    const yaw=bearing(p,{x:3000,z:3000})
+    const u={
+      ...p,id:++this.uid,team,kind,hp:t.hp,maxHp:t.hp,yaw,turret:yaw,
+      path:[],focus:null,reload:0,altReload:0,speed:0,goal:null,target:null,
+      alt:t.air?(t.cruiseAlt||18):0
+    }
     this.units.push(u)
     return u
   }
@@ -136,12 +154,12 @@ export class Game{
   seesPos(team,pos,targetExtra=0){
     if(this.sides[team].out||this.winner!==null)return true
     if(this.points.some(p=>this.isAlly(team,p.owner)&&inRange(p,pos,p.base?860:470)&&lineOfSight(p,pos,20,this.ruined,targetExtra)))return true
-    if(this.units.some(v=>this.isAlly(team,v.team)&&v.hp>0&&inRange(v,pos,spotting(v))&&lineOfSight(v,pos,v.team===2?12:4,this.ruined,targetExtra)))return true
+    if(this.units.some(v=>this.isAlly(team,v.team)&&v.hp>0&&inRange(v,pos,spotting(v))&&lineOfSight(v,pos,(v.team===2?12:4)+(v.alt||0),this.ruined,targetExtra)))return true
     return this.sides.some(s=>s.drone&&this.isAlly(team,s.team)&&inRange(s.drone,pos,DRONE.sight)&&lineOfSight(s.drone,pos,Math.max(4,s.drone.y-height(s.drone.x,s.drone.z)),this.ruined,targetExtra))
   }
   sees(team,u){
     if(this.isAlly(team,u.team))return true
-    return this.seesPos(team,u,0)
+    return this.seesPos(team,u,u.alt||0)
   }
   addCrater(x,z,r,depth){
     const cx=Math.round(clamp(x,8,SIZE-8)),cz=Math.round(clamp(z,8,SIZE-8))
@@ -180,17 +198,18 @@ export class Game{
       this.damageHouse(idx,dmg*falloff,team)
     }
   }
-  traceManualShot(u,pitch){
-    const spec=TYPES[u.kind],maxD=spec.range
+  traceManualShot(u,pitch,maxRange=null){
+    const spec=TYPES[u.kind],maxD=maxRange||spec.range
     const fx=Math.sin(u.turret),fz=Math.cos(u.turret)
-    // Ray origin near gun barrel height; pitch = -0.08 looks slightly down
-    const y0=height(u.x,u.z)+2.35
-    const tanP=Math.tan(clamp(pitch??-0.04,-0.45,0.28))
+    const air=!!spec.air
+    const y0=height(u.x,u.z)+(air?Math.max(2.5,(u.alt||18)-0.8):2.35)
+    const tanP=Math.tan(clamp(pitch??(air?-0.12:-0.04),air?-1.05:-0.45,air?0.55:0.28))
+    const grav=air?0.00004:0.00018
     const step=4
     for(let d=10;d<=maxD;d+=step){
       const x=u.x+fx*d,z=u.z+fz*d
       if(x<4||z<4||x>SIZE-4||z>SIZE-4)return {x:clamp(x,4,SIZE-4),z:clamp(z,4,SIZE-4),kind:'ground',dist:d}
-      const rayY=y0+tanP*d-0.00018*d*d
+      const rayY=y0+tanP*d-grav*d*d
       const hIdx=houseIndexAt(x,z,this.ruined,1.5)
       if(hIdx>=0){
         const [,,,kind=0]=terrain.houses[hIdx]
@@ -206,8 +225,8 @@ export class Game{
     if(!side||side.out||this.winner!==null||!m||typeof m!=='object')return false
     const ours=this.units.filter(u=>u.team===team&&u.hp>0)
     if(m.type==='build'){
-      if(typeof m.kind!=='string'||!Object.hasOwn(TYPES,m.kind)||side.queue.length>=ECON.maxQueue)return false
-      const t=TYPES[m.kind],fixed=m.kind==='gun'
+      if(typeof m.kind!=='string'||!Object.hasOwn(TYPES,m.kind)||!side.loadout.includes(m.kind)||side.queue.length>=ECON.maxQueue)return false
+      const t=TYPES[m.kind],fixed=!!t.fixed
       if(ours.concat(side.queue).filter(u=>mobile(u)!==fixed).length>=(fixed?GUN_LIMIT:LIMIT))return false
       if(fixed){
         if(!validPoint(m)||!walkable(m.x,m.z,this.ruined)||!this.points.some(p=>p.owner===team&&inRange(p,m,BUILD_RADIUS)))return false
@@ -255,8 +274,8 @@ export class Game{
       for(const [i,u] of group.entries()){
         const r=group.length===1?0:Math.min(96,27*Math.sqrt(group.length))
         const a=i*Math.PI*2/group.length
-        const goal={x:m.x+r*Math.sin(a),z:m.z+r*Math.cos(a)}
-        const path=pathTo(u,goal)
+        const goal={x:clamp(m.x+r*Math.sin(a),8,SIZE-8),z:clamp(m.z+r*Math.cos(a),8,SIZE-8)}
+        const path=isAir(u)?[{x:round(goal.x),z:round(goal.z)}]:pathTo(u,goal)
         if(!path.length)continue
         u.focus=target?.id??null;u.goal=path.at(-1);u.path=path;moved=true
       }
@@ -271,8 +290,16 @@ export class Game{
     }
     if(m.type==='input'){
       if(side.bot||side.driving==null||side.drone||![m.aim,m.turn,m.throttle].every(Number.isFinite))return false
-      const pitch=Number.isFinite(m.pitch)?clamp(m.pitch,-0.55,0.35):-0.04
-      side.input={at:this.time,aim:delta(m.aim),pitch,turn:clamp(m.turn,-1,1),throttle:clamp(m.throttle,-1,1),fire:m.fire===true}
+      const driven=ours.find(u=>u.id===side.driving)
+      const air=driven&&isAir(driven)
+      const pitch=Number.isFinite(m.pitch)?clamp(m.pitch,air?-1.05:-0.55,air?0.55:0.35):-0.04
+      const strafe=Number.isFinite(m.strafe)?clamp(m.strafe,-1,1):0
+      const climb=Number.isFinite(m.climb)?clamp(m.climb,-1,1):0
+      side.input={
+        at:this.time,aim:delta(m.aim),pitch,
+        turn:clamp(m.turn,-1,1),throttle:clamp(m.throttle,-1,1),strafe,climb,
+        fire:m.fire===true,altFire:m.altFire===true
+      }
       return true
     }
     if(m.type==='bomb'){
@@ -301,7 +328,7 @@ export class Game{
       side.droneAmmo--
       side.input=null
       u.speed=0;u.path=[];u.goal=null;u.focus=null
-      side.drone={team,x:u.x,y:height(u.x,u.z)+DRONE.launchAlt,z:u.z,yaw:u.turret,pitch:0,left:DRONE.duration}
+      side.drone={team,x:u.x,y:height(u.x,u.z)+(u.alt||0)+DRONE.launchAlt,z:u.z,yaw:u.turret,pitch:0,left:DRONE.duration}
       side.droneInput=null
       return true
     }
@@ -384,7 +411,7 @@ export class Game{
           const u=this.spawn(team,job.kind,p.x+Math.sin(a)*radius,p.z+Math.cos(a)*radius)
           const rally=side.rallies[ptIdx]
           if(rally){
-            const path=pathTo(u,rally)
+            const path=isAir(u)?[{x:rally.x,z:rally.z}]:pathTo(u,rally)
             if(path.length){u.goal=path.at(-1);u.path=path}
           }
         }
@@ -392,12 +419,42 @@ export class Game{
       this.refreshEconomy(side)
     }
   }
+  fireMissile(u,enemy,impact=null){
+    const spec=TYPES[u.kind]
+    if(!spec.altDamage)return
+    const dist=spec.altRange||spec.range
+    const x=enemy?.x??impact?.x??clamp(u.x+Math.sin(u.turret)*dist,0,SIZE)
+    const z=enemy?.z??impact?.z??clamp(u.z+Math.cos(u.turret)*dist,0,SIZE)
+    u.altReload=spec.altReload
+    this.addEffect('rocket',u.team,u.x,u.z,x,z,1.15)
+    this.addEffect('boom',u.team,x,z,x,z,1.25)
+    const splash=spec.altSplash||24
+    this.blastArea(u.team,x,z,splash,38,6.5,1.25)
+    for(const v of this.units){
+      if(!this.isEnemy(u.team,v.team)||v.hp<=0||!inRange(v,{x,z},splash))continue
+      const frac=clamp(distance(v,{x,z})/splash,0,1)
+      v.hp-=Math.round(spec.altDamage*(1-frac*0.58))
+    }
+  }
   fire(u,enemy,impact=null){
     const spec=TYPES[u.kind],dist=spec.range
     const x=enemy?.x??impact?.x??clamp(u.x+Math.sin(u.turret)*dist,0,SIZE)
     const z=enemy?.z??impact?.z??clamp(u.z+Math.cos(u.turret)*dist,0,SIZE)
-    this.addEffect('shot',u.team,u.x,u.z,x,z)
+    const air=!!spec.air
+    this.addEffect(air?'mg':'shot',u.team,u.x,u.z,x,z)
     u.reload=spec.reload
+    if(air){
+      if(enemy){
+        enemy.hp-=spec.damage
+        this.addEffect('hit',u.team,x,z,x,z,0.55)
+      }else{
+        this.addEffect('hit',u.team,x,z,x,z,0.5)
+        if(impact?.kind==='house'&&impact.houseIdx>=0){
+          this.damageHouse(impact.houseIdx,spec.damage,u.team)
+        }
+      }
+      return
+    }
     const craterR=u.kind==='heavy'?9:u.kind==='scout'?4.8:6.8
     const craterD=u.kind==='heavy'?1.7:u.kind==='scout'?0.75:1.25
     if(!enemy){
@@ -426,12 +483,51 @@ export class Game{
     }
   }
   steer(u,dt){
-    const side=this.sides[u.team],t=TYPES[u.kind]
+    const side=this.sides[u.team],t=TYPES[u.kind],air=!!t.air
     u.reload=Math.max(0,u.reload-dt)
+    u.altReload=Math.max(0,(u.altReload||0)-dt)
     if(side.driving===u.id){
       const input=side.input
       u.target=null
       if(!input||this.time-input.at>.45){u.speed=0;return}
+      if(air){
+        u.yaw=delta(u.yaw+clamp(delta(input.aim-u.yaw),-dt*3.2,dt*3.2))
+        u.turret=input.aim
+        let th=input.throttle,st=input.strafe||0
+        const mag=Math.hypot(th,st)
+        if(mag>1){th/=mag;st/=mag}
+        const fx=Math.sin(u.yaw),fz=Math.cos(u.yaw)
+        const rx=-Math.cos(u.yaw),rz=Math.sin(u.yaw)
+        u.x=clamp(u.x+(fx*th+rx*st)*t.speed*dt,8,SIZE-8)
+        u.z=clamp(u.z+(fz*th+rz*st)*t.speed*dt,8,SIZE-8)
+        u.speed=Math.hypot(th,st)*t.speed*(th<0?-1:1)
+        const dAlt=((input.climb||0)*18+th*Math.sin(input.pitch)*14)*dt
+        u.alt=clamp((u.alt||t.cruiseAlt)+dAlt,t.minAlt,t.maxAlt)
+        if(Math.abs(th)>0||Math.abs(st)>0){u.path=[];u.focus=null;u.goal=null}
+        const findAimEnemy=(maxR,impact)=>{
+          let best=null,score=Infinity
+          for(const v of this.units){
+            if(!this.isEnemy(u.team,v.team)||v.hp<=0)continue
+            const d=distance(u,v)
+            if(d>maxR||d>impact.dist+24)continue
+            const error=Math.abs(delta(bearing(u,v)-u.turret))
+            if(error>Math.atan2(8,d)+.03||!lineOfSight(u,v,u.alt||0,this.ruined,v.alt||0))continue
+            if(error+d*.00002<score){score=error+d*.00002;best=v}
+          }
+          return best
+        }
+        if(input.fire&&!u.reload){
+          const impact=this.traceManualShot(u,input.pitch,t.range)
+          const best=findAimEnemy(t.range,impact)
+          this.fire(u,best,best?null:impact)
+        }
+        if(input.altFire&&t.altDamage&&!u.altReload){
+          const impact=this.traceManualShot(u,input.pitch,t.altRange)
+          const best=findAimEnemy(t.altRange,impact)
+          this.fireMissile(u,best,best?null:impact)
+        }
+        return
+      }
       u.yaw=delta(u.yaw+input.turn*dt*1.53)
       u.turret=delta(u.turret+clamp(delta(input.aim-u.turret),-dt*3.1,dt*3.1))
       const boost=roadBoost[roadAt(u.x,u.z)]
@@ -451,18 +547,20 @@ export class Game{
           const d=distance(u,v)
           if(d>t.range||d>impact.dist+16)continue
           const error=Math.abs(delta(bearing(u,v)-u.turret))
-          if(error>Math.atan2(5,d)+.022||!lineOfSight(u,v,0,this.ruined))continue
+          if(error>Math.atan2(5,d)+.022||!lineOfSight(u,v,0,this.ruined,v.alt||0))continue
           if(error+d*.00002<score){score=error+d*.00002;best=v}
         }
         this.fire(u,best,best?null:impact)
       }
       return
     }
+    if(air)u.alt=clamp((u.alt||t.cruiseAlt)+(t.cruiseAlt-(u.alt||t.cruiseAlt))*Math.min(1,dt*2.5),t.minAlt,t.maxAlt)
     let enemy=null,near=Infinity
+    const maxWeaponRange=Math.max(t.range,t.altRange||0)
     for(const v of this.units){
-      if(!this.isEnemy(u.team,v.team)||v.hp<=0||!inRange(u,v,t.range))continue
+      if(!this.isEnemy(u.team,v.team)||v.hp<=0||!inRange(u,v,maxWeaponRange))continue
       const d=distance(u,v)
-      if((d<near||v.id===u.focus)&&lineOfSight(u,v,0,this.ruined)){
+      if((d<near||v.id===u.focus)&&lineOfSight(u,v,u.alt||0,this.ruined,v.alt||0)){
         near=d;enemy=v
         if(v.id===u.focus)break
       }
@@ -471,8 +569,8 @@ export class Game{
     if(mobile(u)&&u.path.length&&(!enemy||u.focus!==enemy.id)){
       const p=u.path[0],d=distance(u,p)
       const a=bearing(u,p)
-      u.yaw=delta(u.yaw+clamp(delta(a-u.yaw),-dt*2,dt*2))
-      u.speed=Math.abs(delta(a-u.yaw))<.32?t.speed*roadBoost[roadAt(u.x,u.z)]:0
+      u.yaw=delta(u.yaw+clamp(delta(a-u.yaw),-dt*(air?3:2),dt*(air?3:2)))
+      u.speed=air?t.speed:(Math.abs(delta(a-u.yaw))<.32?t.speed*roadBoost[roadAt(u.x,u.z)]:0)
       const travel=Math.min(d,u.speed*dt)
       if(travel>=d){
         u.x=p.x;u.z=p.z;u.path.shift()
@@ -482,8 +580,12 @@ export class Game{
       }
     }else u.speed=0
     const aim=enemy?bearing(u,enemy):u.yaw
-    u.turret=delta(u.turret+clamp(delta(aim-u.turret),-dt*2.4,dt*2.4))
-    if(enemy&&u.reload===0&&Math.abs(delta(aim-u.turret))<.05)this.fire(u,enemy)
+    u.turret=delta(u.turret+clamp(delta(aim-u.turret),-dt*(air?4.5:2.4),dt*(air?4.5:2.4)))
+    if(enemy&&Math.abs(delta(aim-u.turret))<.09){
+      const d=distance(u,enemy)
+      if(t.altDamage&&u.altReload===0&&d<=t.altRange)this.fireMissile(u,enemy)
+      if(u.reload===0&&d<=t.range)this.fire(u,enemy)
+    }
   }
   eliminate(team,reason){
     const s=this.sides[team]
@@ -493,7 +595,7 @@ export class Game{
   }
   capture(dt){
     for(const [i,p] of this.points.entries()){
-      const present=this.units.filter(u=>mobile(u)&&inRange(p,u,CAP_RADIUS))
+      const present=this.units.filter(u=>mobile(u)&&!isAir(u)&&inRange(p,u,CAP_RADIUS))
       const groupsHere=new Set(present.map(u=>this.groups[u.team]))
       if(groupsHere.size===1){
         const [grp]=groupsHere
@@ -549,23 +651,27 @@ export class Game{
     const heavies=ours.filter(u=>u.kind==='heavy')
     const visibleEnemies=this.units.filter(v=>this.isEnemy(team,v.team)&&v.hp>0&&this.sees(team,v))
 
-    // 1. Faction-aware streaming production (Total Annihilation style: balance drain vs income + reserves)
+    // 1. Faction-aware streaming production (respects side.loadout)
     const maxBotQueue=Math.min(s.capacity+1,6)
     const canSustain=s.demand<s.income*1.12||s.cash>s.storage*.45
+    const hasLoadout=k=>s.loadout.includes(k)
     if(s.queue.length<maxBotQueue&&canSustain&&s.efficiency>=.75){
       const wantGuns=team===0?(ours.length>=8?2:1):1
       const wantScouts=team===2?2:1
       const heavyRatio=team===0?.28:team===2?.35:.32
+      const helis=ours.filter(u=>u.kind==='heli')
       let kind=null
-      if(ours.length>=5&&guns.length+queuedGuns<wantGuns){
+      if(hasLoadout('gun')&&ours.length>=5&&guns.length+queuedGuns<wantGuns){
         const site=this.gunSite(team,base)
         if(site)this.command(team,{type:'build',kind:'gun',x:site.x,z:site.z})
-      }else if(scouts.length+s.queue.filter(q=>q.kind==='scout').length<wantScouts&&ours.length+s.queue.filter(mobile).length<LIMIT){
+      }else if(hasLoadout('scout')&&scouts.length+s.queue.filter(q=>q.kind==='scout').length<wantScouts&&ours.length+s.queue.filter(mobile).length<LIMIT){
         kind='scout'
-      }else if((team!==0||ours.length>=6)&&heavies.length/Math.max(1,ours.length)<heavyRatio){
+      }else if(hasLoadout('heli')&&ours.length>=5&&helis.length+s.queue.filter(q=>q.kind==='heli').length<2){
+        kind='heli'
+      }else if(hasLoadout('heavy')&&(team!==0||ours.length>=6)&&heavies.length/Math.max(1,ours.length)<heavyRatio){
         kind='heavy'
       }else{
-        kind='tank'
+        kind=hasLoadout('tank')?'tank':s.loadout.find(k=>!TYPES[k].fixed&&!TYPES[k].air)||s.loadout[0]
       }
       if(kind)this.command(team,{type:'build',kind})
     }
@@ -761,6 +867,7 @@ export class Game{
       if(!u)continue
       this.pickups=this.pickups.filter(tok=>{
         if(!inRange(u,tok,PICKUP.collectRadius))return true
+        if(isAir(u)&&(u.alt||0)>16)return true
         if(tok.kind==='bomb'&&s.bombs<BOMB.cap){
           s.bombs++
           this.pickupRespawns.push({kind:'bomb',at:this.time+PICKUP.respawn})
@@ -797,7 +904,7 @@ export class Game{
         }
       }
     }
-    this.effects=this.effects.filter(e=>e.type==='warning'||this.time-e.at<(e.type==='shot'?.5:e.type==='collapse'?2.4:1.6))
+    this.effects=this.effects.filter(e=>e.type==='warning'||this.time-e.at<(e.type==='mg'?.28:e.type==='shot'?.5:e.type==='rocket'?.65:e.type==='collapse'?2.4:1.6))
     for(const u of this.units)if(u.hp>0)this.steer(u,dt)
     this.stepDrones(dt)
     this.stepPickups()
@@ -844,7 +951,7 @@ export class Game{
       visible.some(v=>inRange(v,e,e.type==='collapse'||e.type==='boom'?450:220)||inRange(v,{x:e.tx,z:e.tz},220))||
       drones.some(d=>inRange(d,e,450)))
     return {time:round(this.time),winner:this.winner,winnerGroup:this.winnerGroup,groups:this.groups,
-      points:this.points,driving:s.driving,flying:!!s.drone,
+      points:this.points,driving:s.driving,flying:!!s.drone,loadout:s.loadout,
       bombs:s.bombs,bombCooldown:round(s.bombCd),droneAmmo:s.droneAmmo,
       pickups,drones,
       supply:Math.floor(s.cash),storage:s.storage,income:round(s.income),
@@ -859,6 +966,8 @@ export class Game{
       units:visible.map(u=>({
         id:u.id,x:round(u.x),z:round(u.z),team:u.team,kind:u.kind,yaw:u.yaw,turret:u.turret,
         hp:u.hp,maxHp:u.maxHp,reload:round(u.reload),speed:round(u.speed),sight:Math.round(spotting(u)),
+        ...(u.alt?{alt:round(u.alt)}:{}),
+        ...(TYPES[u.kind].altDamage?{altReload:round(u.altReload||0)}:{}),
         ...(u.team===team?{goal:u.goal,target:u.target,path:u.path.length?u.path.slice(0,18).map(p=>[Math.round(p.x),Math.round(p.z)]):undefined}:{})
       }))}
   }

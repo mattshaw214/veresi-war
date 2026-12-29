@@ -117,10 +117,18 @@ test('host transfer on leave, occupied port fallback, and LAN bind',{timeout:100
   hostSock.say({type:'leave'})
   const transferred=await guestSock.expect('lobby',m=>m.host===2)
   assert.equal(transferred.host,2)
+  // Player customizes army loadout in lobby before battle starts
+  guestSock.say({type:'loadout',loadout:['heli','gun']})
+  assert.ok((await guestSock.expect('error')).message,'rejects loadout without ground mobile unit')
+  guestSock.say({type:'loadout',loadout:['tank','scout','heavy','heli']})
+  const decked=await guestSock.expect('lobby',m=>m.loadouts?.[2]?.includes('heli'))
+  assert.deepEqual(decked.loadouts[2],['tank','scout','heavy','heli'])
   guestSock.say({type:'start'})
   const started=await guestSock.expect('state')
   assert.equal(started.host,2)
   assert.deepEqual(started.state.groups,[0,1,0])
+  assert.deepEqual(started.state.loadout,['tank','scout','heavy','heli'])
+  assert.ok(started.state.units.some(u=>u.team===2&&u.kind==='heli'),'match spawns selected helicopter')
   assert.deepEqual(started.state.sides.map(s=>s.bot),[true,true,false])
 
   // Empty bomb/drone & stale droneInput must be silently ignored (no 'Order unavailable.' error spam)
