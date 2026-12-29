@@ -47,6 +47,8 @@ export function validGroups(g){
 export class Game{
   constructor(bots=[],seed=0,groups=[0,1,2],loadouts=null){
     this.time=0
+    this.paused=false
+    this.pausedBy=null
     this.winner=null
     this.winnerGroup=null
     this.uid=0
@@ -264,7 +266,27 @@ export class Game{
   }
   command(team,m){
     const side=this.sides[team]
-    if(!side||side.out||this.winner!==null||!m||typeof m!=='object')return false
+    if(!side||this.winner!==null||!m||typeof m!=='object')return false
+    if(m.type==='pause'){
+      if(side.bot)return false
+      const next=typeof m.paused==='boolean'?m.paused:!this.paused
+      if(next&&side.out)return false
+      this.paused=next
+      this.pausedBy=next?team:null
+      if(next){
+        for(const s of this.sides){s.input=null;s.droneInput=null}
+      }
+      return true
+    }
+    if(this.paused){
+      if(m.type==='drive'&&m.id===null&&!side.bot){
+        if(side.drone){side.drone=null;side.droneInput=null}
+        side.driving=null;side.input=null
+        return true
+      }
+      return false
+    }
+    if(side.out)return false
     const ours=this.units.filter(u=>u.team===team&&u.hp>0)
     if(m.type==='build'){
       if(typeof m.kind!=='string'||!Object.hasOwn(TYPES,m.kind)||!side.loadout.includes(m.kind)||side.queue.length>=ECON.maxQueue)return false
@@ -1086,7 +1108,7 @@ export class Game{
     }
   }
   tick(dt){
-    if(this.winner!==null)return
+    if(this.winner!==null||this.paused)return
     this.time+=dt
     for(const s of this.sides){
       s.bombCd=Math.max(0,s.bombCd-dt)
@@ -1160,7 +1182,7 @@ export class Game{
     const effects=this.effects.filter(e=>this.isAlly(team,e.team)||e.type==='warning'||s.out||
       visible.some(v=>inRange(v,e,e.type==='collapse'||e.type==='boom'?450:220)||inRange(v,{x:e.tx,z:e.tz},220))||
       drones.some(d=>inRange(d,e,450)))
-    return {time:round(this.time),winner:this.winner,winnerGroup:this.winnerGroup,groups:this.groups,
+    return {time:round(this.time),paused:this.paused,pausedBy:this.pausedBy,winner:this.winner,winnerGroup:this.winnerGroup,groups:this.groups,
       points:this.points,driving:s.driving,flying:!!s.drone,loadout:s.loadout,
       bombs:s.bombs,bombCooldown:round(s.bombCd),droneAmmo:s.droneAmmo,
       pickups,drones,

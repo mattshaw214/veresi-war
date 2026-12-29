@@ -106,6 +106,7 @@
   </div>
 </section>
 <div id="tools">
+  <button id="pauseBtn" hidden title="Pause or resume battle (P)"><i data-i="pause"></i><span>Pause</span></button>
   <button id="econBtn" hidden title="Economy & logistics details (I)"><i data-i="chart"></i><span>Logistics</span></button>
   <button id="guide"><i data-i="book"></i><span>Field guide</span></button>
   <button id="sound" title="Toggle sound" aria-label="Toggle sound"><i data-i="vol"></i></button>
@@ -113,26 +114,24 @@
 </div>
 <div id="topHud" hidden>
   <div id="intel" class="hud">
-    <div class="intel-main">
-      <span id="badge"></span>
-      <div class="intel-town"><h2 id="myTown"></h2><small id="status"></small></div>
-      <button type="button" id="econ" title="Total Annihilation streaming supply budget — click for details (I)">
-        <span class="ta-rates">
-          <span class="ta-in" id="taIn" title="Supply income per second">+115</span>
-          <span class="ta-out" id="taOut" title="Production usage per second">-0</span>
-        </span>
-        <span class="ta-meter">
-          <span class="ta-nums"><small>0</small><b id="funds">1,000 / 1,500</b><small id="maxCap">1,500</small></span>
-          <progress id="reserveBar" class="ta-bar" value="1000" max="1500" aria-label="Supply reserves"></progress>
-          <span class="ta-foot"><em id="flow">+115/s</em><small id="effBadge">Full</small></span>
-        </span>
-      </button>
-      <span id="elapsed"></span>
-    </div>
+    <span id="badge"></span>
+    <div class="intel-town"><h2 id="myTown"></h2><small id="status"></small></div>
+    <button type="button" id="econ" title="Total Annihilation streaming supply budget — click for details (I)">
+      <span class="ta-rates">
+        <span class="ta-in" id="taIn" title="Supply income per second">+115</span>
+        <span class="ta-out" id="taOut" title="Production usage per second">-0</span>
+      </span>
+      <span class="ta-meter">
+        <span class="ta-nums"><b id="funds">1,000 / 1,500</b><em id="flow">+115/s</em></span>
+        <progress id="reserveBar" class="ta-bar" value="1000" max="1500" aria-label="Supply reserves"></progress>
+        <span class="ta-foot"><small id="effBadge">Full</small></span>
+      </span>
+    </button>
     <div id="topProd" aria-label="Active production queue">
-      <span id="topLines" class="ta-lines">0/3 lines</span>
+      <span id="topLines" class="ta-lines" title="Active build lines">0/3</span>
       <div id="topQueue"></div>
     </div>
+    <span id="elapsed"></span>
   </div>
   <div id="goal" class="hud"></div>
 </div>
@@ -175,6 +174,18 @@
   <button id="return" class="gold"><i data-i="map"></i>Map <kbd>Tab</kbd></button>
   <canvas id="radar" width="400" height="400"></canvas>
   <div id="driveHelp" class="hud">WASD &nbsp; Drive　·　Mouse &nbsp; Aim　·　Click &nbsp; Fire　·　Shift &nbsp; Scope</div>
+</div>
+<div id="pauseOverlay" hidden role="status" aria-live="polite">
+  <div class="pause-card">
+    <div class="eyebrow country"><i class="flag"></i>Battle Paused</div>
+    <h2>Game Paused</h2>
+    <p id="pauseMeta">Press P or click Resume to continue.</p>
+    <div class="pause-actions">
+      <button type="button" id="resumeBtn" class="gold"><i data-i="play"></i>Resume <kbd>P</kbd></button>
+      <button type="button" id="pauseGuide"><i data-i="book"></i>Field guide</button>
+      <button type="button" id="pauseQuit"><i data-i="exit"></i>Leave match</button>
+    </div>
+  </div>
 </div>
 <div id="toast" hidden></div>
 <div id="connecting" hidden>Reconnecting…</div>

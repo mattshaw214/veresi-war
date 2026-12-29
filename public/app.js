@@ -512,6 +512,7 @@ let driveId=null
 let spectateId=null
 let wasOut=false
 let wasFlying=false
+let wasPaused=false
 let lastBombs=0
 let lastDroneAmmo=0
 let aimYaw=0
@@ -775,6 +776,7 @@ function updateHomeView(){
   $('armory').hidden=!inArmory
   if(!inBattle){
     $('topHud').hidden=true
+    $('pauseOverlay').hidden=true
     $('command').hidden=true
     $('wheel').hidden=true
     $('world').hidden=true
@@ -795,6 +797,7 @@ function updateHomeView(){
     const panelW=inArmory?0:$('home').getBoundingClientRect().width
     map.fit(window.innerWidth>545?panelW:0)
   }
+  $('pauseBtn').hidden=!inBattle
   $('econBtn').hidden=!inBattle
   $('quit').hidden=!seat
 }
@@ -1006,8 +1009,10 @@ function resetToHome(notifyServer=true){
   driveId=null
   spectateId=null
   wasOut=false
+  wasPaused=false
   resultShownFor=null
   releaseLock()
+  $('pauseOverlay').hidden=true
   $('map').classList.remove('eliminated')
   $('connecting').hidden=true
   if($('result').open)$('result').close()
@@ -1128,6 +1133,28 @@ function handleMessage(m){
       }
     }
 
+    const isPaused=!!currState.paused
+    if(isPaused&&!wasPaused){
+      releaseLock()
+      keys.clear()
+      mouseDownWorld=false
+      rightMouseWorld=false
+      fireQueued=false
+      altFireQueued=false
+    }
+    wasPaused=isPaused
+    $('pauseOverlay').hidden=!isPaused||currState.winner!==null
+    if(isPaused){
+      const by=currState.pausedBy!=null&&BASES[currState.pausedBy]?BASES[currState.pausedBy].name:null
+      $('pauseMeta').textContent=by
+        ?`Paused by ${by} · Press P or click Resume to continue.`
+        :'Press P or click Resume to continue.'
+    }
+    const pBtn=$('pauseBtn')
+    pBtn.hidden=currState.winner!==null
+    pBtn.classList.toggle('paused',isPaused)
+    pBtn.innerHTML=isPaused?`${icon('play')}<span>Resume</span>`:`${icon('pause')}<span>Pause</span>`
+
     enterBattleView()
     syncModeVisibility()
     updateHUD()
@@ -1222,11 +1249,10 @@ function updateHUD(){
   $('status').textContent=mySide.out
     ?`Eliminated · ${mySide.reason}`
     :`${sectors} ${sectors===1?'sector':'sectors'} · ${mobiles.length} ${mobiles.length===1?'vehicle':'vehicles'}`
-  // Total Annihilation classic streaming budget bar (visible in both Map and 3D FPS)
+  // Total Annihilation compact inline streaming budget bar (visible in both Map and 3D FPS)
   $('taIn').textContent=`+${Math.round(income)}`
   $('taOut').textContent=`-${Math.round(demand)}`
-  $('funds').textContent=`${currState.supply.toLocaleString()} / ${storage.toLocaleString()}`
-  $('maxCap').textContent=storage.toLocaleString()
+  $('funds').textContent=`${currState.supply.toLocaleString()}/${storage.toLocaleString()}`
   const barEl=$('reserveBar')
   barEl.max=Math.max(1,storage)
   barEl.value=clamp(currState.supply,0,storage)
@@ -1241,19 +1267,19 @@ function updateHUD(){
   const effEl=$('effBadge')
   effEl.classList.toggle('warn',stalled||(net<0&&pct<25))
   if(stalled){
-    effEl.textContent=`Build speed ${Math.round(eff*100)}%`
+    effEl.textContent=`Build ${Math.round(eff*100)}%`
   }else if(net<0){
     const secsLeft=Math.max(1,Math.ceil(currState.supply/Math.max(1,demand-income)))
-    effEl.textContent=`Empty in ${secsLeft}s`
+    effEl.textContent=`Empty ${secsLeft}s`
   }else if(currState.supply>=storage-1){
-    effEl.textContent=demand>0?'Storage full · 100%':'Storage full'
+    effEl.textContent='Storage full'
   }else if(net>0){
     const secsFull=Math.max(1,Math.ceil((storage-currState.supply)/net))
-    effEl.textContent=`Full in ${secsFull}s`
+    effEl.textContent=`Full ${secsFull}s`
   }else{
-    effEl.textContent='Balanced · 100%'
+    effEl.textContent='Balanced'
   }
-  $('topLines').textContent=`${activeLines}/${cap} lines`
+  $('topLines').textContent=`${activeLines}/${cap}`
   $('topProd').hidden=!!mySide.out
   $('elapsed').textContent=fmtTime(currState.time)
 
@@ -1391,7 +1417,7 @@ function updateHUD(){
       return `<button type="button" class="${cls}" style="--p:${pctDone}%" data-cancel="${i}" title="Click to cancel ${TYPES[q.kind].name} (${pctDone}% built, -${q.drain}/s)">${vehicle(q.kind)}<span>${tag}</span></button>`
     }).join('')
     qEl.innerHTML=itemsHtml
-    topQEl.innerHTML=itemsHtml||'<span class="top-idle">No units queued</span>'
+    topQEl.innerHTML=itemsHtml
   }
 
   if($('info').open)renderInfoModal()
@@ -1624,7 +1650,7 @@ function renderInfoModal(){
 // Interpolate snapshots between 10Hz ticks
 function buildInterpolatedState(now){
   if(!currState)return null
-  if(!prevState||prevState===currState)return currState
+  if(currState.paused||!prevState||prevState===currState)return currState
   const alpha=clamp((now-stateAt)/100,0,1)
   const prevById=new Map(prevState.units.map(u=>[u.id,u]))
   const units=currState.units.map(u=>{
@@ -1707,7 +1733,7 @@ function renderDriveLabels(labels,state){
 }
 
 function sendDriveInput(force=false){
-  if(!currState||currState.driving==null)return
+  if(!currState||currState.driving==null||currState.paused)return
   const now=performance.now()
   if(!force&&now-lastInputAt<48)return
   lastInputAt=now
@@ -2019,6 +2045,16 @@ $('guide').addEventListener('click',()=>{
   $('quit').hidden=!seat
   $('manual').showModal()
 })
+$('pauseBtn').addEventListener('click',()=>{
+  if(screen!=='battle'||!currState||currState.winner!==null)return
+  send({type:'pause'})
+})
+$('resumeBtn').addEventListener('click',()=>{
+  if(screen!=='battle'||!currState?.paused)return
+  send({type:'pause',paused:false})
+})
+$('pauseGuide').addEventListener('click',()=>$('guide').click())
+$('pauseQuit').addEventListener('click',()=>resetToHome(true))
 $('manual').querySelector('.dismiss').addEventListener('click',()=>$('manual').close())
 enableLightDismiss($('manual'))
 
@@ -2216,7 +2252,7 @@ mapCanvas.addEventListener('pointerdown',e=>{
     return
   }
 
-  if(screen!=='battle'||!currState||!seat)return
+  if(screen!=='battle'||!currState||!seat||currState.paused)return
 
   // Right-click: cancel mode, issue move/attack order, or set rally point when no units selected
   if(e.button===2){
@@ -2407,7 +2443,7 @@ window.addEventListener('contextmenu',e=>{
   }
 })
 window.addEventListener('pointerdown',e=>{
-  if(screen!=='battle'||!currState)return
+  if(screen!=='battle'||!currState||currState.paused)return
   if($('manual').open||$('result').open||$('info').open)return
   const observing=currState.driving==null&&spectateId!=null
   if(currState.driving==null&&!observing)return
@@ -2488,6 +2524,15 @@ window.addEventListener('keydown',e=>{
   }
 
   if(screen==='battle'&&currState&&seat){
+    if(e.code==='KeyP'&&!e.repeat&&currState.winner===null){
+      e.preventDefault()
+      send({type:'pause'})
+      return
+    }
+    if(currState.paused){
+      if(e.code==='KeyI')openInfoModal()
+      return
+    }
     const myOut=!!currState.sides[seat.team]?.out
     if(e.code==='Tab'){
       e.preventDefault()

@@ -667,3 +667,33 @@ test('woods block bot vision and bots have human target acquisition delay instea
   play(g,0.4)
   assert.equal(player.hp+(player.shield||0),hpOpen,'bot pauses to acquire target rather than snapping instantly')
 })
+
+test('players can pause and resume an active battle, freezing simulation and orders while paused',()=>{
+  const g=new Game([2],5)
+  const u=own(g,0)[0]
+  assert.ok(g.command(0,{type:'order',ids:[u.id],x:3000,z:3000}))
+  play(g,0.5)
+  const tBefore=g.time, xBefore=u.x, zBefore=u.z, cashBefore=g.sides[0].cash
+
+  // Bot cannot pause; human player can
+  assert.equal(g.command(2,{type:'pause'}),false,'bots cannot pause the game')
+  assert.equal(g.command(0,{type:'pause'}),true,'human player can pause the game')
+  assert.equal(g.snapshot(0).paused,true)
+  assert.equal(g.snapshot(1).pausedBy,0)
+
+  // Simulation time, unit positions, economy, and combat orders are frozen while paused
+  play(g,3.0)
+  assert.equal(g.time,tBefore,'simulation clock stays frozen while paused')
+  assert.equal(u.x,xBefore,'units do not move while paused')
+  assert.equal(u.z,zBefore)
+  assert.equal(g.sides[0].cash,cashBefore,'economy does not tick while paused')
+  assert.equal(g.command(0,{type:'build',kind:'scout'}),false,'cannot build while paused')
+  assert.equal(g.command(0,{type:'order',ids:[u.id],x:2000,z:2000}),false,'cannot issue movement orders while paused')
+
+  // Any connected human player can resume the match
+  assert.equal(g.command(1,{type:'pause',paused:false}),true,'another human player can resume the battle')
+  assert.equal(g.snapshot(0).paused,false)
+  assert.equal(g.snapshot(0).pausedBy,null)
+  play(g,0.5)
+  assert.ok(g.time>tBefore,'simulation resumes cleanly after unpausing')
+})

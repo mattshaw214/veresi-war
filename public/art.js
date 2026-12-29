@@ -5,6 +5,7 @@ const paths={
   full:'<path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>',
   people:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-8 14-8 14 0M16 5q5 3 0 6m2 3q4 1 4 6"/>',
   play:'<path d="M6 4l13 8-13 8Z" fill="currentColor"/>',
+  pause:'<path d="M7 5v14M17 5v14" stroke-width="2.6"/>',
   plus:'<path d="M4 12h16M12 4v16"/>',
   minus:'<path d="M4 12h16"/>',
   close:'<path d="M5 5l14 14m0-14L5 19"/>',

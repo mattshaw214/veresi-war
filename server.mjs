@@ -132,6 +132,9 @@ export async function startServer({port=8745,lan=false}={}){
       if(leave)room.seats[team]=null
       if(room.game){
         room.game.command(team,{type:'drive',id:null})
+        if(leave&&room.game.paused&&room.game.pausedBy===team){
+          room.game.paused=false;room.game.pausedBy=null
+        }
         room.game.sides[team].bot=leave
       }
       if(leave&&team===room.host)room.host=room.seats.findIndex(s=>s?.socket)
@@ -225,8 +228,12 @@ export async function startServer({port=8745,lan=false}={}){
         if(team!==room.host)return err('Only the host can start the match.')
         if(room.game&&room.game.winner===null)return err('Battle already underway.')
         start(room)
-      }else if(room.game&&!room.game.command(team,m)&&!['input','droneInput','bomb','drone','unmark'].includes(m.type)){
-        err(m.type==='build'?'Cannot build here. Check supply, unit limits and placement.':'Order unavailable.')
+      }else if(room.game){
+        const ok=room.game.command(team,m)
+        if(ok&&m.type==='pause')pushState(room)
+        else if(!ok&&!['input','droneInput','bomb','drone','unmark','pause'].includes(m.type)){
+          err(room.game.paused?'Game is paused. Press P to resume.':m.type==='build'?'Cannot build here. Check supply, unit limits and placement.':'Order unavailable.')
+        }
       }
     })
   })
