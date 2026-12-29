@@ -716,7 +716,7 @@ export class Drive {
     }
     for(const mark of state.markers||[]) {
       const d=Math.sqrt(sqDist(focus,mark))
-      if(d<2200)project(mark,'m'+mark.id,108,d)
+      if(d<2200)project(mark,'m'+mark.id,clamp(d*0.22,10,108),d)
     }
     // Compute exact projected 3D ballistic impact point matching server traceManualShot()
     this.lastImpact=!myDrone&&u?this.computeImpact(state,u,pitch,camera):null

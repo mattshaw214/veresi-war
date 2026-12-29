@@ -685,7 +685,7 @@ function renderArmory(){
   }
   $('deckSlots').innerHTML=slotHtml.join('')
 
-  const maxHp=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].hp))
+  const maxArmor=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].hp+(TYPES[k].shield||0)))
   const maxSpd=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].speed))
   const maxRng=Math.max(...VEHICLE_ORDER.map(k=>Math.max(TYPES[k].range,TYPES[k].altRange||0)))
   const maxSght=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].sight))
@@ -726,7 +726,7 @@ function renderArmory(){
         <div><small>Build</small><strong>${t.seconds}s</strong></div>
       </div>
       <div class="unit-stats">
-        <div class="stat-row"><span>Armor</span>${bar(t.hp,maxHp)}<b>${t.hp} HP</b></div>
+        <div class="stat-row"><span>Armor</span>${bar(t.hp+(t.shield||0),maxArmor)}<b>${t.hp}${t.shield?`+${t.shield} SH`:' HP'}</b></div>
         <div class="stat-row"><span>Power</span>${bar(dps,maxDps)}<b>${fpLabel}</b></div>
         <div class="stat-row"><span>Speed</span>${bar(t.speed,maxSpd)}<b>${spdLabel}</b></div>
         <div class="stat-row"><span>Range</span>${bar(rngVal,maxRng)}<b>${rngVal}m</b></div>
@@ -1250,7 +1250,7 @@ function updateHUD(){
     if(selUnits.length){
       const u=selUnits[0]
       $('selectionTitle').textContent=`${BASES[u.team].name} · ${TYPES[u.kind].name}`
-      $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp}${u.maxShield?` · Shield ${Math.round(u.shield||0)}/${u.maxShield}`:''} · Observer`
+      $('unitInfo').textContent=`HP ${Math.round(u.hp)}/${u.maxHp}${u.maxShield?` · Shield ${Math.round(u.shield||0)}/${u.maxShield}`:''} · Observer`
     }else{
       $('selectionTitle').textContent='Observer mode'
       $('unitInfo').textContent=`${allMobiles.length} active vehicles on battlefield`
@@ -1264,7 +1264,7 @@ function updateHUD(){
     }else if(selUnits.length===1){
       const u=selUnits[0]
       $('selectionTitle').textContent=TYPES[u.kind].name
-      $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp}${u.maxShield?` · Shield ${Math.round(u.shield||0)}/${u.maxShield}`:''}${u.reload>0?` · Reload ${u.reload.toFixed(1)}s`:' · Ready'}`
+      $('unitInfo').textContent=`HP ${Math.round(u.hp)}/${u.maxHp}${u.maxShield?` · Shield ${Math.round(u.shield||0)}/${u.maxShield}`:''}${u.reload>0?` · Reload ${u.reload.toFixed(1)}s`:' · Ready'}`
     }else{
       $('selectionTitle').textContent=`${selUnits.length} vehicles selected`
       const counts={}

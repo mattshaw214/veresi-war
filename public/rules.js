@@ -10,7 +10,7 @@ export const TYPES={
     role:'Frontline Armor',
     strengths:'Balanced firepower, armor & street mobility',
     description:'Reliable main battle tank built for village street fighting and open-field pushes. Solid armor and a punchy cannon make it the backbone of any assault.',
-    abilities:['Captures sectors & factories','Flanking damage (+32% rear)','Demolishes buildings'],
+    abilities:['Regen shield (45)','Captures sectors & factories','Flanking damage (+32% rear)','Demolishes buildings'],
     cost:1040,seconds:16,drain:65,hp:145,shield:45,speed:20,range:540,sight:810,reload:3.3,damage:29
   },
   scout:{
@@ -30,7 +30,7 @@ export const TYPES={
     role:'Breakthrough Siege',
     strengths:'Thickest armor & devastating siege cannon',
     description:'Heavily plated assault tank carrying a high-velocity cannon. Slow on hills, but breaks fortified gun lines, shatters buildings, and anchors pushes.',
-    abilities:['Heavy armor (230 HP)','High-explosive siege rounds','Captures sectors & factories'],
+    abilities:['Heavy armor (230 HP)','Regen shield (80)','High-explosive siege rounds','Captures sectors & factories'],
     cost:2000,seconds:25,drain:80,hp:230,shield:80,speed:14,range:610,sight:720,reload:4.7,damage:48
   },
   gun:{

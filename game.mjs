@@ -111,7 +111,7 @@ export class Game{
       u.shield-=take
       dmg-=take
     }
-    if(dmg>0)u.hp-=dmg
+    if(dmg>0)u.hp=Math.max(0,u.hp-dmg)
   }
   addEffect(type,team,x,z,tx=x,tz=z,scale=1){
     this.effects.push({id:++this.uid,type,x,z,tx,tz,at:this.time,team,...(scale!==1?{scale}:{})})
@@ -1061,7 +1061,7 @@ export class Game{
       ruined:[...this.ruined],craters:this.craters,
       units:visible.map(u=>({
         id:u.id,x:round(u.x),z:round(u.z),team:u.team,kind:u.kind,yaw:u.yaw,turret:u.turret,
-        hp:u.hp,maxHp:u.maxHp,shield:round(u.shield||0),maxShield:u.maxShield||0,reload:round(u.reload),speed:round(u.speed),sight:Math.round(spotting(u)),
+        hp:u.hp>0?Math.max(1,Math.round(u.hp)):0,maxHp:u.maxHp,shield:round(u.shield||0),maxShield:u.maxShield||0,reload:round(u.reload),speed:round(u.speed),sight:Math.round(spotting(u)),
         ...(u.alt?{alt:round(u.alt)}:{}),
         ...(TYPES[u.kind].altDamage||TYPES[u.kind].flameDamage?{altReload:round(u.altReload||0)}:{}),
         ...(u.team===team?{goal:u.goal,target:u.target,path:u.path.length?u.path.slice(0,18).map(p=>[Math.round(p.x),Math.round(p.z)]):undefined}:{})

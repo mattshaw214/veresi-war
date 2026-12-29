@@ -311,13 +311,15 @@ function scenery(scene,mat,trees) {
     const cz=Math.max(0,Math.min(gridN-1,Math.floor(z/cellSize)))
     const bag=bags[kind]
     bag.total++
-    bag.cells[cz*gridN+cx].push({idx,x,z,matrix,tint:new T.Color().setRGB(.84+rnd()*.24,.87+rnd()*.21,.83+rnd()*.24)})
+    bag.cells[cz*gridN+cx].push({idx,hash:(Math.imul(idx,2654435761)>>>24),x,z,matrix,tint:new T.Color().setRGB(.84+rnd()*.24,.87+rnd()*.21,.83+rnd()*.24)})
   }
   return bags.map((bag,kind)=>{
-    const hiCap=Math.min(bag.total,trees?600:420)
+    const hiCap=Math.min(bag.total,trees?260:420)
+    const loCap=Math.min(bag.total,trees?3600:bag.total)
     const hi=batch(scene,model(kind,true),mat,hiCap,true)
-    const lo=batch(scene,model(kind,false),mat,bag.total,false)
-    const boundary=trees?205:(kind>=6?340:230)
+    const lo=batch(scene,model(kind,false),mat,loCap,false)
+    const boundary=trees?145:(kind>=6?340:230)
+    const maxDist=trees?1380:1620
     const blockR=trees?5:(kind>=6?11:7.8)
     let lastEx=-9999,lastEz=-9999,lastUx=-9999,lastUz=-9999,lastRuins=-1
     return (unit,eye,ruinedSet)=>{
@@ -325,7 +327,7 @@ function scenery(scene,mat,trees) {
       if(ruinCount===lastRuins&&(eye.x-lastEx)**2+(eye.z-lastEz)**2<2.25&&(unit.x-lastUx)**2+(unit.z-lastUz)**2<2.25)return
       lastEx=eye.x;lastEz=eye.z;lastUx=unit.x;lastUz=unit.z;lastRuins=ruinCount
       hi.count=lo.count=0
-      const span=Math.ceil(1620/cellSize)
+      const span=Math.ceil(maxDist/cellSize)
       const cx0=Math.max(0,Math.floor(eye.x/cellSize)-span),cx1=Math.min(gridN-1,Math.floor(eye.x/cellSize)+span)
       const cz0=Math.max(0,Math.floor(eye.z/cellSize)-span),cz1=Math.min(gridN-1,Math.floor(eye.z/cellSize)+span)
       for(let cz=cz0;cz<=cz1;cz++)for(let cx=cx0;cx<=cx1;cx++){
@@ -334,10 +336,15 @@ function scenery(scene,mat,trees) {
           const obj=bucket[i]
           if(!trees&&ruinedSet?.has(obj.idx))continue
           const dx=obj.x-eye.x,dz=obj.z-eye.z,d2=dx*dx+dz*dz
-          if(d2>1620**2)continue
+          if(d2>maxDist*maxDist)continue
+          if(trees){
+            if(d2>900*900){if(obj.hash>=41)continue}
+            else if(d2>460*460){if(obj.hash>=92)continue}
+          }
           if(d2<24*24 && obstructs(obj,unit,eye,blockR))continue
-          const useHi=d2<boundary**2&&hi.count<hiCap
+          const useHi=d2<boundary*boundary&&hi.count<hiCap
           const mesh=useHi?hi:lo
+          if(!useHi&&lo.count>=loCap)continue
           mesh.setMatrixAt(mesh.count,obj.matrix)
           mesh.setColorAt(mesh.count++,obj.tint)
         }

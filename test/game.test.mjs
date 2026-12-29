@@ -530,6 +530,12 @@ test('shields absorb damage first, then regenerate after a quiet delay',()=>{
   play(g,1.2)
   assert.ok(medium.shield>0,'shield regenerates after the quiet delay')
   assert.ok(medium.shield<=45)
+  // Partial fractional shield absorption must still snapshot clean integer HP
+  medium.shield=0.4
+  g.hurt(medium,20)
+  const snap=g.snapshot(0).units.find(u=>u.id===medium.id)
+  assert.ok(Number.isInteger(snap.hp),'snapshot HP stays integer after fractional shield bleed-through')
+  assert.ok(snap.hp>=1&&snap.hp<medium.maxHp)
 })
 
 test('ally map markers are shared with co-op partners and hidden from enemies',()=>{
@@ -553,4 +559,8 @@ test('ally map markers are shared with co-op partners and hidden from enemies',(
   assert.equal(g.command(2,{type:'unmark',id:own.find(m=>m.kind==='danger').id}),false)
   for(let i=0;i<12;i++)g.command(0,{type:'mark',kind:'meet',x:1800+i*20,z:1900})
   assert.equal(g.markers.filter(m=>m.team===0).length,8)
+  // Eliminated players cannot place or remove markers
+  g.sides[1].out=true
+  assert.equal(g.command(1,{type:'mark',kind:'rally',x:2500,z:2500}),false)
+  assert.equal(g.command(1,{type:'unmark',id:own.find(m=>m.kind==='danger').id}),false)
 })
