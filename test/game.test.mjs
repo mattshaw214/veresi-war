@@ -440,13 +440,14 @@ test('custom army loadouts restrict production and Vietnam Gunship flies over wa
   const foe=own(g,1)[0]
   place(heli,3000,3000)
   place(foe,3000,3180)
-  const foeHpBefore=foe.hp
+  const combat=u=>u.hp+(u.shield||0)
+  const foeHpBefore=combat(foe)
   assert.ok(g.command(0,{type:'drive',id:heli.id}))
   assert.ok(g.command(0,{type:'input',aim:0,pitch:-0.075,turn:0,throttle:1,strafe:0.5,climb:1,fire:true,altFire:true}))
   play(g,0.2)
   assert.ok(heli.z>3004,'helicopter flies forward in FPS')
   assert.ok(heli.alt>TYPES.heli.cruiseAlt,'climb input raises helicopter altitude')
-  assert.ok(foe.hp<foeHpBefore,'chin MG and twin missile pods damage enemy target')
+  assert.ok(combat(foe)<foeHpBefore,'chin MG and twin missile pods damage enemy target')
   assert.ok(g.effects.some(e=>e.type==='mg'&&e.team===0),'emits chin machine gun effect')
   assert.ok(g.effects.some(e=>e.type==='rocket'&&e.team===0),'emits twin missile pod rocket effect')
   assert.ok(heli.altReload>0,'twin missile pod enters cooldown after salvo')
@@ -477,19 +478,20 @@ test('Dragon Bunny has low HP, high speed, limited flutter flight, bazooka, and 
   place(db,3000,3000); db.alt=0
   place(farFoe,3000,3220)
   place(closeFoe,3000,3055)
-  const farHp=farFoe.hp, closeHp=closeFoe.hp
+  const combat=u=>u.hp+(u.shield||0)
+  const farHp=combat(farFoe), closeHp=combat(closeFoe)
   assert.ok(g.command(0,{type:'input',aim:0,pitch:0,turn:0,throttle:0,strafe:0,climb:0,fire:true,altFire:true}))
   play(g,0.2)
   assert.ok(g.effects.some(e=>e.type==='rocket'&&e.team===0),'fires bazooka rocket')
   assert.ok(g.effects.some(e=>e.type==='flame'&&e.team===0),'breathes close-range dragon fire')
-  assert.ok(closeFoe.hp<closeHp,'fire breath scorches very close enemy')
+  assert.ok(combat(closeFoe)<closeHp,'fire breath scorches very close enemy')
 
   // Autonomous RTS mode also automatically breathes fire when enemy is very close
   assert.ok(g.command(0,{type:'drive',id:null}))
   place(closeFoe,3000,3045)
-  const hpBeforeAuto=closeFoe.hp
+  const hpBeforeAuto=combat(closeFoe)
   play(g,0.6)
-  assert.ok(closeFoe.hp<hpBeforeAuto,'autonomous Dragon Bunny breathes fire on close enemies')
+  assert.ok(combat(closeFoe)<hpBeforeAuto,'autonomous Dragon Bunny breathes fire on close enemies')
 })
 
 test('medium and heavy tanks spawn with shields, scouts and bunkers do not',()=>{
