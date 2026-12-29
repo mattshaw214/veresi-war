@@ -1,11 +1,11 @@
 import * as T from '/vendor/three.module.js'
 import {BASES,terrain,height,surfaceHeight,lineOfSight,houseIndexAt,clamp} from './world.js'
 import {TYPES,AOE} from './rules.js'
-import {vehicleModel,shoeModel,debrisModel,updateTracks,steps,randomSequence} from './drive-models.js'
+import {vehicleModel,spyHouseModel,shoeModel,debrisModel,updateTracks,steps,randomSequence} from './drive-models.js'
 import {landscape} from './drive-land.js'
 
 const up=new T.Vector3(0,1,0)
-const scaleFor={tank:1,scout:.805,heavy:1.168,gun:1,heli:1,dragonbunny:1.12}
+const scaleFor={tank:1,scout:.805,heavy:1.168,gun:1,heli:1,dragonbunny:1.12,spyturtle:1.05,house:1}
 const sqDist=(a,b)=>(a.x-b.x)**2+(a.z-b.z)**2
 const nearShot=(e,u,t)=>(e.type==='shot'||e.type==='mg'||e.type==='rocket')&&e.team===u.team&&sqDist(e,u)<(6+26*Math.max(0,t-e.at))**2
 
@@ -409,16 +409,33 @@ export class Drive {
     this.renderer.setSize(this.width,this.height,false)
   }
   createActor(u,key,detail) {
-    if(!this.geometry.has(key))this.geometry.set(key,vehicleModel(u.kind,BASES[u.team].color,detail))
-    const parts=this.geometry.get(key).map(g=>{
+    const isDisguisedHouse=u.kind==='house'||(u.kind==='spyturtle'&&u.spy)
+    if(!this.geometry.has(key)){
+      if(isDisguisedHouse){
+        const ally=u.kind==='spyturtle'&&u.team>=0
+        this.geometry.set(key,spyHouseModel(u.houseKind||0,ally?BASES[u.team].color:null,detail,ally))
+      }else{
+        this.geometry.set(key,vehicleModel(u.kind,BASES[u.team].color,detail))
+      }
+    }
+    const raw=this.geometry.get(key)
+    const meta=raw[raw.length-1]?.px!=null?raw[raw.length-1]:null
+    const geos=meta?raw.slice(0,-1):raw
+    const parts=geos.map(g=>{
       const part=new T.Mesh(g,this.armor)
       part.castShadow=part.receiveShadow=true
       return part
     })
     const [body,turret,barrel,mainRotor,tailRotor]=parts
     body.scale.setScalar(scaleFor[u.kind]||1)
-    body.add(turret)
-    if(u.kind==='heli') {
+    if(isDisguisedHouse) {
+      if(turret&&meta) {
+        turret.position.set(meta.px,meta.py,meta.pz)
+        body.add(turret)
+      }
+      if(barrel) body.add(barrel)
+    }else if(u.kind==='heli') {
+      body.add(turret)
       turret.position.set(0,0.92,3.65)
       turret.add(barrel)
       if(mainRotor) {
@@ -433,6 +450,7 @@ export class Drive {
         body.add(tailRotor)
       }
     }else if(u.kind==='dragonbunny') {
+      body.add(turret)
       turret.position.set(0,3.65,0.65)
       turret.add(barrel)
       if(mainRotor) {
@@ -443,12 +461,25 @@ export class Drive {
         tailRotor.position.set(-0.92,2.95,-0.35)
         body.add(tailRotor)
       }
+    }else if(u.kind==='spyturtle') {
+      body.add(turret)
+      turret.position.set(0,2.25,2.95)
+      turret.add(barrel)
+      if(mainRotor) {
+        mainRotor.position.set(0,2.0,0)
+        body.add(mainRotor)
+      }
+      if(tailRotor) {
+        tailRotor.position.set(0,2.0,0)
+        body.add(tailRotor)
+      }
     }else{
+      body.add(turret)
       turret.position.y=1.74
       turret.add(barrel)
     }
     let tracks
-    if(detail&&u.kind!=='gun'&&u.kind!=='heli'&&u.kind!=='dragonbunny') {
+    if(detail&&!isDisguisedHouse&&u.kind!=='gun'&&u.kind!=='heli'&&u.kind!=='dragonbunny'&&u.kind!=='spyturtle') {
       tracks=new T.InstancedMesh(this.shoe,this.armor,steps*2)
       tracks.castShadow=tracks.receiveShadow=true
       tracks.frustumCulled=false
@@ -467,13 +498,41 @@ export class Drive {
   }
   updateActor(u,own,state,pitch,distance) {
     const detail=own||distance<46
-    const key=u.kind+'-'+u.team+'-'+detail
+    const isDisguisedHouse=u.kind==='house'||(u.kind==='spyturtle'&&u.spy)
+    const key=isDisguisedHouse
+      ?`spyhouse-${u.kind==='house'?'foe':u.team}-${u.houseKind||0}-${detail}`
+      :`${u.kind}-${u.team}-${detail}`
     let a=this.actors.get(u.id)
     if(a?.key!==key) {
       if(a)this.removeActor(u.id)
       a=this.createActor(u,key,detail)
     }
     const {body,turret,barrel,mainRotor,tailRotor,tracks}=a,scale=scaleFor[u.kind]||1
+    if(isDisguisedHouse) {
+      body.position.set(u.x,surfaceHeight(u.x,u.z,state.craters),u.z)
+      body.quaternion.identity()
+      body.rotateY(u.yaw)
+      if(turret)turret.rotation.y=u.turret-u.yaw
+      return
+    }
+    if(u.kind==='spyturtle') {
+      const moving=Math.abs(u.speed||0)>0.6
+      const stride=moving?Math.sin(state.time*7.2+u.id):0
+      const bob=moving?Math.abs(stride)*0.18:0
+      body.position.set(u.x,surfaceHeight(u.x,u.z,state.craters)+bob,u.z)
+      body.quaternion.copy(groundRotation(u.x,u.z,state.craters))
+      body.rotateY(u.yaw)
+      if(moving)body.rotateZ(stride*0.035)
+      turret.rotation.y=clamp(Math.atan2(Math.sin(u.turret-u.yaw),Math.cos(u.turret-u.yaw)),-1.35,1.35)
+      const shot=state.effects.find(e=>nearShot(e,u,state.time))
+      const recoil=shot?clamp(1-(state.time-shot.at)/.3,0,1):0
+      barrel.position.set(0,0,-0.25*recoil*recoil)
+      barrel.rotation.x=own?clamp(-pitch,-0.32,0.22):0
+      if(mainRotor)mainRotor.rotation.x=stride*0.32
+      if(tailRotor)tailRotor.rotation.x=-stride*0.32
+      this.effects.exhaust(u,body,scale,state.time,detail)
+      return
+    }
     if(u.kind==='heli') {
       const bob=Math.sin(state.time*2.6+u.id)*0.24
       body.position.set(u.x,surfaceHeight(u.x,u.z,state.craters)+(u.alt||18)+bob,u.z)
@@ -636,11 +695,12 @@ export class Drive {
     const myDrone=state.flying&&myTeam!=null?(state.drones||[]).find(d=>d.team===myTeam):null
     const isHeli=!myDrone&&u&&TYPES[u.kind]?.air
     const isGlider=!myDrone&&u&&TYPES[u.kind]?.glider
+    const isSpyHouse=!myDrone&&u&&u.kind==='spyturtle'&&u.spy
     const focus=myDrone||u
     if(!focus)return []
     if(this.width===1||this.height===1)this.resize()
     const {camera}=this
-    const targetFov=myDrone?66:(isHeli||isGlider)?(zoom?22:62):(zoom?16:55)
+    const targetFov=myDrone?66:isSpyHouse?(zoom?18:64):(isHeli||isGlider)?(zoom?22:62):(zoom?16:55)
     if(camera.fov!==targetFov) {
       camera.fov=targetFov
       camera.updateProjectionMatrix()
@@ -668,6 +728,14 @@ export class Drive {
       const y=myDrone.y+2.2-Math.sin(pitch)*length
       camera.position.set(x,Math.max(surfaceHeight(x,z,state.craters)+1.5,y),z)
       camera.rotation.set(pitch+shakePitch,aimYaw+Math.PI+shakeYaw,Math.sin(state.time*53)*shake*.4,'YXZ')
+    }else if(isSpyHouse){
+      // Elevated rooftop/chimney spy vantage overlooking the village & countryside!
+      const length=zoom?0:16.5
+      const x=u.x-Math.sin(aimYaw)*length*Math.cos(pitch)
+      const z=u.z-Math.cos(aimYaw)*length*Math.cos(pitch)
+      const y=surfaceHeight(u.x,u.z,state.craters)+(zoom?10.8:12.4)-Math.sin(pitch)*length
+      camera.position.set(x,Math.max(surfaceHeight(x,z,state.craters)+4.5,y),z)
+      camera.rotation.set(pitch+shakePitch,aimYaw+Math.PI+shakeYaw,Math.sin(state.time*53)*shake*.3,'YXZ')
     }else if(isHeli||isGlider){
       const length=zoom?0:(isHeli?16.5:15.2)
       const x=u.x-Math.sin(aimYaw)*length*Math.cos(pitch)
@@ -702,8 +770,8 @@ export class Drive {
       if(distance>1600||(own&&zoom))continue
       this.updateActor(v,own,state,pitch,distance)
       active.add(v.id)
-      const losExtra=myDrone?Math.max(4,myDrone.y-height(myDrone.x,myDrone.z)):(isHeli||isGlider?(u.alt||0):0)
-      if(!own&&lineOfSight(focus,v,losExtra,null,v.alt||0))project(v,v.id,(v.alt||0)+3.8*(scaleFor[v.kind]||1),distance)
+      const losExtra=myDrone?Math.max(4,myDrone.y-height(myDrone.x,myDrone.z)):(isSpyHouse?24:(isHeli||isGlider?(u.alt||0):0))
+      if(!own&&!v.disguised&&lineOfSight(focus,v,losExtra,null,v.alt||0))project(v,v.id,(v.alt||0)+3.8*(scaleFor[v.kind]||1),distance)
     }
     for(const aid of this.actors.keys())if(!active.has(aid))this.removeActor(aid)
     state.points.forEach((v,i)=>{
@@ -719,7 +787,7 @@ export class Drive {
       if(d<2200)project(mark,'m'+mark.id,clamp(d*0.22,10,108),d)
     }
     // Compute exact projected 3D ballistic impact point matching server traceManualShot()
-    this.lastImpact=!myDrone&&u?this.computeImpact(state,u,pitch,camera):null
+    this.lastImpact=!myDrone&&u&&!isSpyHouse?this.computeImpact(state,u,pitch,camera):null
     this.effects.finish(state)
     this.renderer.render(this.scene,camera)
     return labels

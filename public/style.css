@@ -117,7 +117,9 @@ kbd{font:600 12px Barlow;border-radius:3px;background:#d3d9bb20;padding:2px 5px;
 #selection .eyebrow{grid-column:span 2;color:var(--gold);font-size:11px}
 #selectionTitle{font:600 22px Condensed}
 #actions,#builds,#queue{display:flex;gap:7px}
+#actions{flex-wrap:wrap}
 #actions button{min-height:37px;font-size:14px;flex:1;padding:0 12px;white-space:nowrap}
+#spyToggle.active,#spySpawn.active{border-color:#7ae8d0;color:#8ef4df;background:#193d37e6}
 #production{right:var(--edge);width:368px}
 #factoryTitle{color:var(--gold);justify-content:space-between;font-size:11px}
 #count{letter-spacing:.4px;text-transform:none;color:#d2d6c6;font-size:12.5px}
@@ -175,7 +177,7 @@ kbd{font:600 12px Barlow;border-radius:3px;background:#d3d9bb20;padding:2px 5px;
 #return{right:var(--edge);bottom:var(--edge);position:absolute}
 #nextObs{right:calc(var(--edge) + 148px);bottom:var(--edge);position:absolute}
 #wheel.observer #reticle,#wheel.observer #ballistics,#wheel.observer #arsenal,#wheel.observer #droneReticle{display:none}
-#wheel.flying #reticle,#wheel.flying #ballistics{display:none}
+#wheel.flying #reticle,#wheel.flying #ballistics,#wheel.spyhouse #reticle,#wheel.spyhouse #ballistics{display:none}
 #droneReticle{pointer-events:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:42px;height:42px;border:1.5px dashed #7eeeff;border-radius:100%;display:grid;place-content:center;box-shadow:0 0 8px #18c8ff66}
 #droneReticle b{width:5px;height:5px;border-radius:50%;background:#aef8ff;box-shadow:0 0 6px #47ddff}
 #droneReticle small{position:absolute;top:-26px;left:50%;transform:translateX(-50%);white-space:nowrap;color:#aef8ff;font:700 13px Barlow;text-shadow:0 1px 4px #000}

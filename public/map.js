@@ -107,6 +107,7 @@ export class MapView{
     if(!state)return null
     let best=null,bestD=24
     for(const u of state.units){
+      if(u.disguised)continue
       if(filter&&!filter(u))continue
       const p=this.worldToScreen(u.x,u.z)
       const d=Math.hypot(p.x-sx,p.y-sy)
@@ -145,7 +146,7 @@ export class MapView{
     const loY=Math.min(y0,y1),hiY=Math.max(y0,y1)
     const ids=[]
     for(const u of state.units){
-      if(u.team!==team||u.kind==='gun')continue
+      if(u.disguised||u.team!==team||u.kind==='gun')continue
       const p=this.worldToScreen(u.x,u.z)
       if(p.x>=loX&&p.x<=hiX&&p.y>=loY&&p.y<=hiY)ids.push(u.id)
     }
@@ -359,9 +360,19 @@ export class MapView{
   }
 
   drawRallyLines(ctx,state,team,mode,now){
+    const spUnit=state.spawnUnit!=null?state.units.find(u=>u.id===state.spawnUnit&&u.team===team&&u.spy):null
     const sp=state.spawnPoint
-    const spPt=state.points[sp]
-    if(spPt&&spPt.owner===team){
+    const spPt=!spUnit?state.points[sp]:null
+    if(spUnit){
+      const pulse=0.5+0.5*Math.sin(now*0.006)
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(spUnit.x,spUnit.z,(30+pulse*10)/this.zoom,0,Math.PI*2)
+      ctx.strokeStyle='rgba(122,232,208,0.95)'
+      ctx.lineWidth=2.6/this.zoom
+      ctx.stroke()
+      ctx.restore()
+    }else if(spPt&&spPt.owner===team){
       const pulse=0.5+0.5*Math.sin(now*0.006)
       ctx.save()
       ctx.beginPath()
@@ -376,7 +387,7 @@ export class MapView{
     for(let i=0;i<rallies.length;i++){
       const r=rallies[i],pt=state.points[i]
       if(!r||!pt||pt.owner!==team)continue
-      const active=i===sp
+      const active=!spUnit&&i===sp
       ctx.beginPath()
       ctx.moveTo(pt.x,pt.z)
       ctx.lineTo(r.x,r.z)
@@ -386,9 +397,22 @@ export class MapView{
       ctx.stroke()
       ctx.setLineDash([])
     }
-    if(mode==='rally'&&spPt&&spPt.owner===team&&this.cursorWorld){
+    for(const u of state.units){
+      if(u.team!==team||!u.spy||!u.rally)continue
+      const active=spUnit?.id===u.id
       ctx.beginPath()
-      ctx.moveTo(spPt.x,spPt.z)
+      ctx.moveTo(u.x,u.z)
+      ctx.lineTo(u.rally.x,u.rally.z)
+      ctx.strokeStyle=active?'rgba(122,232,208,0.92)':'rgba(122,232,208,0.45)'
+      ctx.lineWidth=(active?2.4:1.5)/this.zoom
+      ctx.setLineDash([10/this.zoom,7/this.zoom])
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
+    const activeOrigin=spUnit||(spPt&&spPt.owner===team?spPt:null)
+    if(mode==='rally'&&activeOrigin&&this.cursorWorld){
+      ctx.beginPath()
+      ctx.moveTo(activeOrigin.x,activeOrigin.z)
       ctx.lineTo(this.cursorWorld.x,this.cursorWorld.z)
       ctx.strokeStyle='rgba(122,232,208,0.95)'
       ctx.lineWidth=2.4/this.zoom
@@ -438,7 +462,12 @@ export class MapView{
     for(let i=0;i<rallies.length;i++){
       const r=rallies[i],pt=state.points[i]
       if(!r||!pt||pt.owner!==team)continue
-      drawFlag(r.x,r.z,i===sp?'RALLY':pt.name.slice(0,5).toUpperCase(),i===sp?1:0.75)
+      drawFlag(r.x,r.z,state.spawnUnit==null&&i===sp?'RALLY':pt.name.slice(0,5).toUpperCase(),state.spawnUnit==null&&i===sp?1:0.75)
+    }
+    for(const u of state.units){
+      if(u.team!==team||!u.spy||!u.rally)continue
+      const active=state.spawnUnit===u.id
+      drawFlag(u.rally.x,u.rally.z,active?'SPY RALLY':'SPY',active?1:0.78)
     }
     if(mode==='rally'&&this.cursorWorld){
       drawFlag(this.cursorWorld.x,this.cursorWorld.z,'SET RALLY',0.85)
@@ -816,6 +845,22 @@ export class MapView{
     for(const u of state.units){
       const pos=this.worldToScreen(u.x,u.z)
       if(pos.x<-40||pos.y<-40||pos.x>this.width+40||pos.y>this.height+40)continue
+      // Enemy undetected Spy Turtle disguised as an innocent Hungarian village house!
+      if(u.disguised||u.kind==='house'){
+        const rw=Math.max(5.5,10*this.zoom),rd=Math.max(6,10.8*this.zoom)
+        ctx.save()
+        ctx.translate(pos.x,pos.y)
+        ctx.rotate(-u.yaw)
+        ctx.fillStyle=['#b65837','#9b4835','#695a52','#8e4e3a','#c16842','#855047'][u.houseKind||0]
+        ctx.fillRect(-rw/2,-rd/2,rw,rd)
+        ctx.strokeStyle='rgba(36,24,18,0.65)'
+        ctx.lineWidth=1
+        ctx.strokeRect(-rw/2,-rd/2,rw,rd)
+        ctx.strokeStyle='rgba(255,232,200,0.32)'
+        ctx.beginPath();ctx.moveTo(0,-rd/2+1);ctx.lineTo(0,rd/2-1);ctx.stroke()
+        ctx.restore()
+        continue
+      }
       const isSel=selected.has(u.id)
       const isHover=this.hoverUnit===u.id
       const isDriven=driven===u.id
@@ -866,7 +911,88 @@ export class MapView{
       ctx.fill()
 
       // Hull
-      if(u.kind==='dragonbunny'){
+      if(u.kind==='spyturtle'){
+        if(u.spy){
+          // Massive spy vision ring when selected or hovered (for owner/allies)
+          if((isSel||isHover)&&(u.team===myTeam||isCoopAlly)){
+            ctx.save()
+            ctx.beginPath()
+            ctx.arc(0,0,(u.sight||1800)*this.zoom,0,Math.PI*2)
+            ctx.strokeStyle='rgba(124,234,248,0.45)'
+            ctx.lineWidth=1.8
+            ctx.setLineDash([8,6])
+            ctx.stroke()
+            ctx.restore()
+          }
+          // Disguised Hungarian village house roof with sneaky spy emblem for allies!
+          ctx.save()
+          ctx.rotate(-u.yaw)
+          const hw=sz*1.35,hd=sz*1.5
+          ctx.fillStyle='#b65837'
+          ctx.strokeStyle=u.detected?'#ff5a45':fill
+          ctx.lineWidth=2.3
+          ctx.fillRect(-hw/2,-hd/2,hw,hd)
+          ctx.strokeRect(-hw/2,-hd/2,hw,hd)
+          // Terracotta roof ridge
+          ctx.strokeStyle='#f6d99a'
+          ctx.lineWidth=1.4
+          ctx.beginPath();ctx.moveTo(0,-hd/2+1.5);ctx.lineTo(0,hd/2-1.5);ctx.stroke()
+          // Tiny spy-glasses badge on roof
+          ctx.fillStyle='#162024'
+          ctx.beginPath()
+          ctx.arc(-sz*0.24,0,sz*0.22,0,Math.PI*2)
+          ctx.arc(sz*0.24,0,sz*0.22,0,Math.PI*2)
+          ctx.fill()
+          ctx.fillStyle='#8eeeff'
+          ctx.beginPath()
+          ctx.arc(-sz*0.24,0,sz*0.12,0,Math.PI*2)
+          ctx.arc(sz*0.24,0,sz*0.12,0,Math.PI*2)
+          ctx.fill()
+          ctx.restore()
+          // Status pill under disguised Spy House
+          const badge=u.detected?'SPOTTED!':(state.spawnUnit===u.id&&u.team===myTeam?'SPY SPAWN':'SPY HOUSE')
+          ctx.save()
+          ctx.font='700 9.5px Barlow, sans-serif'
+          const tw=ctx.measureText(badge).width
+          ctx.fillStyle=u.detected?'rgba(168,38,28,0.92)':'rgba(14,24,22,0.88)'
+          this.roundRect(ctx,-tw/2-4,sz+5,tw+8,14,3)
+          ctx.fill()
+          ctx.fillStyle=u.detected?'#fff2e8':(state.spawnUnit===u.id&&u.team===myTeam?'#7ae8d0':'#e5c27b')
+          ctx.textAlign='center';ctx.textBaseline='middle'
+          ctx.fillText(badge,0,sz+12.5)
+          ctx.restore()
+        }else{
+          ctx.save()
+          ctx.rotate(-u.yaw)
+          // Four cute turtle legs poking out
+          ctx.fillStyle='#7ea458'
+          ctx.strokeStyle='#131c18'
+          ctx.lineWidth=1.3
+          for(const [lx,ly] of [[-sz*0.72,sz*0.48],[sz*0.72,sz*0.48],[-sz*0.72,-sz*0.48],[sz*0.72,-sz*0.48]]){
+            ctx.beginPath();ctx.ellipse(lx,ly,sz*0.26,sz*0.22,0,0,Math.PI*2);ctx.fill();ctx.stroke()
+          }
+          // Domed green turtle shell with geometric panel + team accent
+          ctx.fillStyle='#557840'
+          ctx.strokeStyle='#131c18'
+          ctx.lineWidth=1.6
+          ctx.beginPath();ctx.ellipse(0,-sz*0.05,sz*0.72,sz*0.92,0,0,Math.PI*2);ctx.fill();ctx.stroke()
+          ctx.strokeStyle=light
+          ctx.lineWidth=1.2
+          ctx.beginPath();ctx.ellipse(0,-sz*0.05,sz*0.38,sz*0.5,0,0,Math.PI*2);ctx.stroke()
+          // Friendly head with spy hat & glinting glasses out front (+Y)
+          ctx.fillStyle='#7ea458'
+          ctx.strokeStyle='#131c18'
+          ctx.lineWidth=1.4
+          ctx.beginPath();ctx.arc(0,sz*0.92,sz*0.38,0,Math.PI*2);ctx.fill();ctx.stroke()
+          // Dark spy fedora top & team hatband
+          ctx.fillStyle='#242c34'
+          ctx.beginPath();ctx.arc(0,sz*0.86,sz*0.28,0,Math.PI*2);ctx.fill()
+          ctx.strokeStyle=fill
+          ctx.lineWidth=1.3
+          ctx.stroke()
+          ctx.restore()
+        }
+      }else if(u.kind==='dragonbunny'){
         // Airborne shadow when fluttering/gliding
         if((u.alt||0)>1){
           ctx.save()
@@ -1011,8 +1137,8 @@ export class MapView{
         ctx.restore()
       }
 
-      // Turret & barrel (skip tank turret draw for airborne helicopter & dragon bunny)
-      if(u.kind!=='heli'&&u.kind!=='dragonbunny'){
+      // Turret & barrel (skip tank turret draw for helicopter, dragon bunny & spy turtle)
+      if(u.kind!=='heli'&&u.kind!=='dragonbunny'&&u.kind!=='spyturtle'){
       ctx.save()
       ctx.rotate(-u.turret)
       const barrelLen=sz*(u.kind==='heavy'?1.35:u.kind==='scout'?0.95:1.15)
@@ -1251,14 +1377,15 @@ export class MapView{
 
     // Other units first so controlled tank/drone always draws cleanly on top
     for(const u of state.units){
+      if(u.disguised)continue
       if(u.id===drivenId&&!myDrone)continue
       const ux=rx(u.x),uz=rz(u.z)
       if(ux<-12||uz<-12||ux>w+12||uz>h+12)continue
       ctx.beginPath()
       ctx.arc(ux,uz,u.id===drivenId?7:5.5,0,Math.PI*2)
-      ctx.fillStyle=u.id===drivenId?'#ffe636':TEAM_FILL[u.team]
+      ctx.fillStyle=u.id===drivenId?'#ffe636':(u.spy?'#b65837':TEAM_FILL[u.team])
       ctx.fill()
-      ctx.strokeStyle='#111a16'
+      ctx.strokeStyle=u.spy?'#7ae8d0':'#111a16'
       ctx.lineWidth=2
       ctx.stroke()
     }

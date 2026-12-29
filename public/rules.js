@@ -1,6 +1,6 @@
 export const LOADOUT_SLOTS=4
 export const DEFAULT_LOADOUT=['tank','scout','heavy','gun']
-export const RECOMMENDED_LOADOUT=['tank','scout','heli','dragonbunny']
+export const RECOMMENDED_LOADOUT=['tank','heli','dragonbunny','spyturtle']
 
 export const TYPES={
   tank:{
@@ -75,6 +75,22 @@ export const TYPES={
     maxAlt:26,
     cost:1440,seconds:18,drain:80,hp:78,shield:0,speed:35,range:480,sight:960,reload:2.8,damage:38,splash:18,
     flameDamage:15,flameReload:0.35,flameRange:105
+  },
+  spyturtle:{
+    name:'Spy Turtle',
+    shortName:'Spy Turtle',
+    category:'special',
+    role:'Covert Recon & Forward Spawn',
+    badge:'NEW',
+    strengths:'Village house disguise · 1800m vision · Covert vehicle spawn',
+    description:'A clever turtle in spy glasses and a detective hat! Crawl into position, stop, and enter Spy Mode to disguise as a village house—revealing a massive area on the map and spawning vehicles behind enemy lines.',
+    abilities:['Max 2 per army','Spy Mode: house disguise (X)','Massive 1800m spy vision','Forward vehicle spawn point'],
+    spy:true,
+    maxCount:2,
+    spySight:1800,
+    spyReveal:90,
+    spyScoutReveal:150,
+    cost:1350,seconds:18,drain:75,hp:220,shield:0,speed:13,range:360,sight:760,reload:2.4,damage:14
   }
 }
 

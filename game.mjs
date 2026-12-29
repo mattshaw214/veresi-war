@@ -6,26 +6,37 @@ const validPoint=m=>Number.isFinite(m.x)&&Number.isFinite(m.z)&&m.x>=0&&m.z>=0&&
 const delta=a=>Math.atan2(Math.sin(a),Math.cos(a))
 const bearing=(a,b)=>Math.atan2(b.x-a.x,b.z-a.z)
 export function spotting(u){
+  const t=TYPES[u.kind]
+  const base=u.spy&&t?.spySight?t.spySight:(t?.sight||760)
   const high=Math.max(0,height(u.x,u.z)-200)
-  return TYPES[u.kind].sight + high*1.25 + (u.team===2?150+high*2:0)
+  return base + high*1.25 + (u.team===2?150+high*2:0)
 }
 const inRange=(a,b,r)=>(a.x-b.x)**2+(a.z-b.z)**2<=r*r
 const mobile=u=>!TYPES[u.kind]?.fixed
 const isAir=u=>!!TYPES[u.kind]?.air
 const canFly=u=>!!(TYPES[u.kind]?.air||TYPES[u.kind]?.glider)
+const isSpy=u=>!!TYPES[u.kind]?.spy
 const roadBoost=[1,1.07,1.13,1.2]
 const round=n=>Math.round(n*100)/100
 const cooldownFor=u=>TYPES[u.kind].reload
 
 function startingRoster(loadout){
   const has=k=>loadout.includes(k)
-  const ground=loadout.filter(k=>!TYPES[k].fixed&&!TYPES[k].air&&!TYPES[k].glider)
+  const uncappedGround=loadout.filter(k=>!TYPES[k].fixed&&!TYPES[k].air&&!TYPES[k].glider&&!TYPES[k].maxCount)
+  const ground=uncappedGround.length?uncappedGround:loadout.filter(k=>!TYPES[k].fixed&&!TYPES[k].air&&!TYPES[k].glider)
   const primary=has('tank')?'tank':ground[0]||loadout.find(k=>!TYPES[k].fixed&&!TYPES[k].air)||'tank'
-  const recon=has('scout')?'scout':primary
-  const specials=loadout.filter(k=>TYPES[k].air||TYPES[k].glider).slice(0,2)
-  if(specials.length===2)return [primary,recon,specials[0],specials[1]]
-  if(specials.length===1)return [primary,primary,recon,specials[0]]
-  return [primary,primary,recon,primary]
+  const recon=has('scout')?'scout':(has('spyturtle')&&primary!=='spyturtle'?'spyturtle':primary)
+  const specials=loadout.filter(k=>TYPES[k].air||TYPES[k].glider||TYPES[k].spy).filter(k=>k!==primary&&k!==recon).slice(0,2)
+  const pick=specials.length===2?[primary,recon,specials[0],specials[1]]
+    :specials.length===1?[primary,primary,recon,specials[0]]
+    :[primary,primary,recon,primary]
+  const counts={}
+  return pick.filter(k=>{
+    const cap=TYPES[k].maxCount
+    if(!cap)return true
+    counts[k]=(counts[k]||0)+1
+    return counts[k]<=cap
+  })
 }
 
 export function validGroups(g){
@@ -57,7 +68,7 @@ export class Game{
       loadout:validLoadout(loadouts?.[i])?[...loadouts[i]]:[...DEFAULT_LOADOUT],
       cash:ECON.startReserves,storage:ECON.baseStorage,
       income:ECON.baseIncome[i],demand:0,drain:0,efficiency:1,capacity:ECON.baseCapacity[i],
-      spawnPoint:i,rallies:POINTS.map(()=>null),
+      spawnPoint:i,spawnUnit:null,rallies:POINTS.map(()=>null),
       queue:[],out:false,driving:null,input:null,barrage:0,nextThink:4+i*1.5,objective:null,reason:'',
       bombs:0,bombCd:0,droneAmmo:0,drone:null,droneInput:null
     }))
@@ -98,7 +109,8 @@ export class Game{
     const u={
       ...p,id:++this.uid,team,kind,hp:t.hp,maxHp:t.hp,shield,maxShield:shield,shieldHit:-999,yaw,turret:yaw,
       path:[],focus:null,reload:0,altReload:0,speed:0,goal:null,target:null,
-      alt:t.air?(t.cruiseAlt||18):0
+      alt:t.air?(t.cruiseAlt||18):0,
+      ...(t.spy?{spy:false,houseKind:this.uid%6,spyRevealedUntil:-999,rally:null}:{})
     }
     this.units.push(u)
     return u
@@ -106,6 +118,7 @@ export class Game{
   hurt(u,dmg){
     if(!u||u.hp<=0||!(dmg>0))return
     u.shieldHit=this.time
+    if(u.spy)u.spyRevealedUntil=this.time+5
     if(u.shield>0){
       const take=Math.min(u.shield,dmg)
       u.shield-=take
@@ -165,15 +178,30 @@ export class Game{
     if(!s||s.bot||s.out||this.winner!==null||s.driving==null)return null
     return this.units.find(u=>u.id===s.driving&&u.team===team&&u.hp>0&&mobile(u))||null
   }
+  isSpyDetected(viewerTeam,u){
+    if(!u?.spy)return true
+    if(this.isAlly(viewerTeam,u.team))return true
+    if(this.sides[viewerTeam]?.out||this.winner!==null)return true
+    if(this.time<(u.spyRevealedUntil??-999))return true
+    const t=TYPES[u.kind]
+    const reveal=t?.spyReveal||90
+    const scoutReveal=t?.spyScoutReveal||150
+    if(this.units.some(v=>this.isAlly(viewerTeam,v.team)&&v.hp>0&&inRange(v,u,v.kind==='scout'?scoutReveal:reveal)))return true
+    if(this.sides.some(s=>s.drone&&this.isAlly(viewerTeam,s.team)&&inRange(s.drone,u,120)))return true
+    return false
+  }
+  isTargetable(viewerTeam,u){
+    return !u?.spy||this.isSpyDetected(viewerTeam,u)
+  }
   seesPos(team,pos,targetExtra=0){
     if(this.sides[team].out||this.winner!==null)return true
     if(this.points.some(p=>this.isAlly(team,p.owner)&&inRange(p,pos,p.base?860:470)&&lineOfSight(p,pos,20,this.ruined,targetExtra)))return true
-    if(this.units.some(v=>this.isAlly(team,v.team)&&v.hp>0&&inRange(v,pos,spotting(v))&&lineOfSight(v,pos,(v.team===2?12:4)+(v.alt||0),this.ruined,targetExtra)))return true
+    if(this.units.some(v=>this.isAlly(team,v.team)&&v.hp>0&&inRange(v,pos,spotting(v))&&(v.spy||lineOfSight(v,pos,(v.team===2?12:4)+(v.alt||0),this.ruined,targetExtra))))return true
     return this.sides.some(s=>s.drone&&this.isAlly(team,s.team)&&inRange(s.drone,pos,DRONE.sight)&&lineOfSight(s.drone,pos,Math.max(4,s.drone.y-height(s.drone.x,s.drone.z)),this.ruined,targetExtra))
   }
   sees(team,u){
     if(this.isAlly(team,u.team))return true
-    return this.seesPos(team,u,u.alt||0)
+    return this.seesPos(team,u,(u.alt||0)+(u.spy?5:0))
   }
   addCrater(x,z,r,depth){
     const cx=Math.round(clamp(x,8,SIZE-8)),cz=Math.round(clamp(z,8,SIZE-8))
@@ -242,22 +270,43 @@ export class Game{
       if(typeof m.kind!=='string'||!Object.hasOwn(TYPES,m.kind)||!side.loadout.includes(m.kind)||side.queue.length>=ECON.maxQueue)return false
       const t=TYPES[m.kind],fixed=!!t.fixed
       if(ours.concat(side.queue).filter(u=>mobile(u)!==fixed).length>=(fixed?GUN_LIMIT:LIMIT))return false
+      if(t.maxCount&&ours.concat(side.queue).filter(u=>u.kind===m.kind).length>=t.maxCount)return false
       if(fixed){
         if(!validPoint(m)||!walkable(m.x,m.z,this.ruined)||!this.points.some(p=>p.owner===team&&inRange(p,m,BUILD_RADIUS)))return false
         if(ours.concat(side.queue).some(g=>g.kind==='gun'&&inRange(m,g,42)))return false
       }
       const reqPt=Number.isInteger(m.point)&&this.points[m.point]?.owner===team?m.point
         :(this.points[side.spawnPoint]?.owner===team?side.spawnPoint:team)
-      side.queue.push({kind:m.kind,spent:0,cost:t.cost,drain:t.drain,left:t.seconds,...(fixed?{x:m.x,z:m.z}:{point:reqPt})})
+      const reqUnitId=Number.isInteger(m.unit)?m.unit:(m.point==null?side.spawnUnit:null)
+      const spUnit=!fixed&&reqUnitId!=null?ours.find(u=>u.id===reqUnitId&&isSpy(u)&&u.spy):null
+      side.queue.push({kind:m.kind,spent:0,cost:t.cost,drain:t.drain,left:t.seconds,...(fixed?{x:m.x,z:m.z}:{point:reqPt,...(spUnit?{spawnUnit:spUnit.id}:{})})})
       this.refreshEconomy(side)
       return true
     }
     if(m.type==='spawnPoint'){
+      if(Number.isInteger(m.unit)){
+        const sp=ours.find(u=>u.id===m.unit&&isSpy(u)&&u.spy)
+        if(!sp)return false
+        side.spawnUnit=sp.id
+        return true
+      }
       if(!Number.isInteger(m.point)||this.points[m.point]?.owner!==team)return false
       side.spawnPoint=m.point
+      side.spawnUnit=null
       return true
     }
     if(m.type==='rally'){
+      const reqUnitId=Number.isInteger(m.unit)?m.unit:(m.point==null?side.spawnUnit:null)
+      if(reqUnitId!=null){
+        const sp=ours.find(u=>u.id===reqUnitId&&isSpy(u)&&u.spy)
+        if(!sp)return false
+        if(m.x===null||m.z===null){sp.rally=null;return true}
+        if(!validPoint(m))return false
+        const dest=dry(m.x,m.z)
+        if(!dest)return false
+        sp.rally={x:round(dest.x),z:round(dest.z)}
+        return true
+      }
       const ptIdx=Number.isInteger(m.point)?m.point:side.spawnPoint
       if(!Number.isInteger(ptIdx)||this.points[ptIdx]?.owner!==team)return false
       if(m.x===null||m.z===null){side.rallies[ptIdx]=null;return true}
@@ -265,6 +314,23 @@ export class Game{
       const dest=dry(m.x,m.z)
       if(!dest)return false
       side.rallies[ptIdx]={x:round(dest.x),z:round(dest.z)}
+      return true
+    }
+    if(m.type==='spy'){
+      if(side.bot)return false
+      const ids=Array.isArray(m.ids)?m.ids:(side.driving!=null?[side.driving]:[])
+      if(!ids.length||ids.length>LIMIT)return false
+      const turtles=ours.filter(u=>isSpy(u)&&ids.includes(u.id))
+      if(!turtles.length)return false
+      const target=typeof m.active==='boolean'?m.active:turtles.some(u=>!u.spy)
+      for(const u of turtles){
+        if(target){
+          u.spy=true;u.path=[];u.goal=null;u.focus=null;u.target=null;u.speed=0
+        }else{
+          u.spy=false;u.spyRevealedUntil=-999
+          if(side.spawnUnit===u.id)side.spawnUnit=null
+        }
+      }
       return true
     }
     if(m.type==='cancel'){
@@ -283,7 +349,7 @@ export class Game{
         return true
       }
       if(!validPoint(m))return false
-      const target=this.units.find(u=>u.id===m.enemy&&this.isEnemy(team,u.team)&&this.sees(team,u))
+      const target=this.units.find(u=>u.id===m.enemy&&this.isEnemy(team,u.team)&&this.sees(team,u)&&this.isTargetable(team,u))
       let moved=false
       for(const [i,u] of group.entries()){
         const r=group.length===1?0:Math.min(96,27*Math.sqrt(group.length))
@@ -291,6 +357,10 @@ export class Game{
         const goal={x:clamp(m.x+r*Math.sin(a),8,SIZE-8),z:clamp(m.z+r*Math.cos(a),8,SIZE-8)}
         const path=canFly(u)?[{x:round(goal.x),z:round(goal.z)}]:pathTo(u,goal)
         if(!path.length)continue
+        if(u.spy){
+          u.spy=false;u.spyRevealedUntil=-999
+          if(side.spawnUnit===u.id)side.spawnUnit=null
+        }
         u.focus=target?.id??null;u.goal=path.at(-1);u.path=path;moved=true
       }
       return moved
@@ -432,11 +502,12 @@ export class Game{
         if(job.kind==='gun'){
           this.spawn(team,job.kind,job.x,job.z)
         }else{
+          const spUnit=job.spawnUnit!=null?this.units.find(v=>v.id===job.spawnUnit&&v.team===team&&v.hp>0&&isSpy(v)&&v.spy):null
           const ptIdx=Number.isInteger(job.point)&&this.points[job.point]?.owner===team?job.point:team
-          const p=this.points[ptIdx]||BASES[team],a=this.uid*2.4
-          const radius=p.base?83:64
+          const p=spUnit||this.points[ptIdx]||BASES[team],a=this.uid*2.4
+          const radius=spUnit?28:(p.base?83:64)
           const u=this.spawn(team,job.kind,p.x+Math.sin(a)*radius,p.z+Math.cos(a)*radius)
-          const rally=side.rallies[ptIdx]
+          const rally=spUnit?spUnit.rally:side.rallies[ptIdx]
           if(rally){
             const path=canFly(u)?[{x:rally.x,z:rally.z}]:pathTo(u,rally)
             if(path.length){u.goal=path.at(-1);u.path=path}
@@ -612,6 +683,11 @@ export class Game{
         }
         return
       }
+      if(u.spy){
+        u.speed=0;u.path=[];u.goal=null;u.focus=null
+        u.turret=input.aim
+        return
+      }
       u.yaw=delta(u.yaw+input.turn*dt*1.53)
       u.turret=delta(u.turret+clamp(delta(input.aim-u.turret),-dt*3.1,dt*3.1))
       const boost=roadBoost[roadAt(u.x,u.z)]
@@ -643,10 +719,15 @@ export class Game{
       const clearH=walkable(u.x,u.z,this.ruined)?(u.path.length?3.2:0):13
       u.alt=clamp((u.alt||0)+(clearH-(u.alt||0))*Math.min(1,dt*4.5),0,t.maxAlt)
     }
+    if(u.spy){
+      u.speed=0;u.target=null;u.path=[];u.goal=null;u.focus=null
+      u.turret=delta(u.turret+dt*0.45)
+      return
+    }
     let enemy=null,near=Infinity
     const maxWeaponRange=Math.max(t.range,t.altRange||0,t.flameRange||0)
     for(const v of this.units){
-      if(!this.isEnemy(u.team,v.team)||v.hp<=0||!inRange(u,v,maxWeaponRange))continue
+      if(!this.isEnemy(u.team,v.team)||v.hp<=0||!this.isTargetable(u.team,v)||!inRange(u,v,maxWeaponRange))continue
       const d=distance(u,v)
       if((d<near||v.id===u.focus)&&lineOfSight(u,v,u.alt||0,this.ruined,v.alt||0)){
         near=d;enemy=v
@@ -678,13 +759,13 @@ export class Game{
   }
   eliminate(team,reason){
     const s=this.sides[team]
-    s.out=true;s.driving=null;s.input=null;s.drone=null;s.droneInput=null;s.reason=reason;s.queue=[]
+    s.out=true;s.driving=null;s.input=null;s.drone=null;s.droneInput=null;s.spawnUnit=null;s.reason=reason;s.queue=[]
     this.units=this.units.filter(u=>u.team!==team)
     for(const p of this.points)if(p.owner===team){p.owner=-1;p.by=-1;p.progress=0}
   }
   capture(dt){
     for(const [i,p] of this.points.entries()){
-      const present=this.units.filter(u=>mobile(u)&&!isAir(u)&&(u.alt||0)<=6&&inRange(p,u,CAP_RADIUS))
+      const present=this.units.filter(u=>mobile(u)&&!isAir(u)&&!u.spy&&(u.alt||0)<=6&&inRange(p,u,CAP_RADIUS))
       const groupsHere=new Set(present.map(u=>this.groups[u.team]))
       if(groupsHere.size===1){
         const [grp]=groupsHere
@@ -738,7 +819,7 @@ export class Game{
     const queuedGuns=s.queue.filter(q=>q.kind==='gun').length
     const scouts=ours.filter(u=>u.kind==='scout')
     const heavies=ours.filter(u=>u.kind==='heavy')
-    const visibleEnemies=this.units.filter(v=>this.isEnemy(team,v.team)&&v.hp>0&&this.sees(team,v))
+    const visibleEnemies=this.units.filter(v=>this.isEnemy(team,v.team)&&v.hp>0&&this.sees(team,v)&&this.isTargetable(team,v))
 
     // 1. Faction-aware streaming production (respects side.loadout)
     const maxBotQueue=Math.min(s.capacity+1,6)
@@ -953,7 +1034,7 @@ export class Game{
     for(const s of this.sides){
       if(s.bot||s.out||s.driving==null||s.drone)continue
       const u=this.units.find(v=>v.id===s.driving&&v.team===s.team&&v.hp>0&&mobile(v))
-      if(!u)continue
+      if(!u||u.spy)continue
       this.pickups=this.pickups.filter(tok=>{
         if(!inRange(u,tok,PICKUP.collectRadius))return true
         if(isAir(u)&&(u.alt||0)>16)return true
@@ -1009,6 +1090,7 @@ export class Game{
       if(owner.driving===u.id){
         owner.driving=null;owner.input=null;owner.drone=null;owner.droneInput=null
       }
+      if(owner.spawnUnit===u.id)owner.spawnUnit=null
       this.addEffect('boom',u.team,u.x,u.z,u.x,u.z,u.kind==='heavy'?1.35:1.1)
       return false
     })
@@ -1052,19 +1134,30 @@ export class Game{
       markers:this.markers.filter(k=>this.isAlly(team,k.team)).map(({id,team,kind,x,z})=>({id,team,kind,x,z})),
       supply:Math.floor(s.cash),storage:s.storage,income:round(s.income),
       demand:round(s.demand),drain:round(s.drain),efficiency:round(s.efficiency),capacity:s.capacity,
-      spawnPoint:s.spawnPoint,rallies:s.rallies,
+      spawnPoint:s.spawnPoint,spawnUnit:s.spawnUnit,rallies:s.rallies,
       queue:s.queue.map((q,i)=>({
         kind:q.kind,spent:Math.round(q.spent),cost:q.cost,drain:q.drain,left:round(q.left),active:i<s.capacity,
-        ...(q.point!=null?{point:q.point}:{}),...(q.x!=null?{x:q.x,z:q.z}:{})
+        ...(q.point!=null?{point:q.point}:{}),...(q.spawnUnit!=null?{spawnUnit:q.spawnUnit}:{}),...(q.x!=null?{x:q.x,z:q.z}:{})
       })),barrage:s.barrage,
       sides:this.sides.map(({bot,out,reason})=>({bot,out,reason})),effects,
       ruined:[...this.ruined],craters:this.craters,
-      units:visible.map(u=>({
-        id:u.id,x:round(u.x),z:round(u.z),team:u.team,kind:u.kind,yaw:u.yaw,turret:u.turret,
-        hp:u.hp>0?Math.max(1,Math.round(u.hp)):0,maxHp:u.maxHp,shield:round(u.shield||0),maxShield:u.maxShield||0,reload:round(u.reload),speed:round(u.speed),sight:Math.round(spotting(u)),
-        ...(u.alt?{alt:round(u.alt)}:{}),
-        ...(TYPES[u.kind].altDamage||TYPES[u.kind].flameDamage?{altReload:round(u.altReload||0)}:{}),
-        ...(u.team===team?{goal:u.goal,target:u.target,path:u.path.length?u.path.slice(0,18).map(p=>[Math.round(p.x),Math.round(p.z)]):undefined}:{})
-      }))}
+      units:visible.map(u=>{
+        const ally=this.isAlly(team,u.team)
+        if(u.spy&&!ally&&!this.isSpyDetected(team,u)){
+          return {
+            id:u.id,x:round(u.x),z:round(u.z),team:-1,kind:'house',houseKind:u.houseKind||0,
+            yaw:u.yaw,turret:u.yaw,disguised:true,hp:1,maxHp:1,shield:0,maxShield:0,reload:0,speed:0,sight:0
+          }
+        }
+        const detected=u.spy?(ally?this.sides.some((o,oi)=>!o.out&&this.isEnemy(u.team,oi)&&this.isSpyDetected(oi,u)):true):false
+        return {
+          id:u.id,x:round(u.x),z:round(u.z),team:u.team,kind:u.kind,yaw:u.yaw,turret:u.turret,
+          hp:u.hp>0?Math.max(1,Math.round(u.hp)):0,maxHp:u.maxHp,shield:round(u.shield||0),maxShield:u.maxShield||0,reload:round(u.reload),speed:round(u.speed),sight:Math.round(spotting(u)),
+          ...(u.alt?{alt:round(u.alt)}:{}),
+          ...(isSpy(u)?{spy:!!u.spy,houseKind:u.houseKind||0,...(u.spy&&detected?{detected:true}:{}),...(u.team===team&&u.rally?{rally:u.rally}:{})}:{}),
+          ...(TYPES[u.kind].altDamage||TYPES[u.kind].flameDamage?{altReload:round(u.altReload||0)}:{}),
+          ...(u.team===team?{goal:u.goal,target:u.target,path:u.path.length?u.path.slice(0,18).map(p=>[Math.round(p.x),Math.round(p.z)]):undefined}:{})
+        }
+      })}
   }
 }

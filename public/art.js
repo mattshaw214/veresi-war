@@ -39,6 +39,25 @@ export function shield(n){
   return '<svg viewBox="0 0 56 65" class="shield" aria-hidden="true"><defs><linearGradient id="'+id+'" x2=".35" y2="1"><stop stop-color="'+a+'"/><stop offset="1" stop-color="'+b+'"/></linearGradient></defs><path d="M1 5 28 1l27 4v27Q55 50 28 64 1 50 1 32Z" fill="#202820" stroke="#1b241f" stroke-width="2"/><path d="M3 6 28 3l25 3v26Q53 49 28 61 3 49 3 32Z" fill="url(#'+id+')" stroke="#e8dab4" stroke-width="2.3"/><path d="M6 9 28 6l22 3v22Q50 47 28 57 6 47 6 31Z" fill="none" stroke="#f8efcc" opacity=".58"/><g fill="#fff5d5">'+marks[n]+'</g><path fill="#fff" opacity=".08" d="M4 8 28 4v54Q4 47 4 32Z"/></svg>'
 }
 export function vehicle(kind){
+  if(kind==='spyturtle'){
+    return '<svg class="vehicle" viewBox="0 0 52 34" fill="currentColor" aria-hidden="true">'
+      // Domed geometric turtle shell + flat horizontal rim
+      +'<path d="M9 19.5C11 10.5 17 7.5 23.5 7.5c6.5 0 11 4.2 12.8 12H9z"/>'
+      +'<path d="M16 10l4 4.5-2.5 5M24 8.2v6.3l4.5 5M30 11l-3.5 3.5" fill="none" stroke="#182523" stroke-width="1.35" stroke-linejoin="round"/>'
+      +'<rect x="7" y="18.8" width="31" height="2.8" rx="1.4"/>'
+      // Four sturdy columnar legs with cute scalloped toes
+      +'<path d="M10.5 21.5h4.2v8.8h-4.2zM17.2 21.5h4.2v8.8h-4.2zM24.2 21.5h4.2v8.8h-4.2zM31.2 21.5h4.2v8.8h-4.2z"/>'
+      +'<path d="M11.4 30.3v-1.8m1.2 1.8v-1.8m1.2 1.8v-1.8M18.1 30.3v-1.8m1.2 1.8v-1.8m1.2 1.8v-1.8M25.1 30.3v-1.8m1.2 1.8v-1.8m1.2 1.8v-1.8M32.1 30.3v-1.8m1.2 1.8v-1.8m1.2 1.8v-1.8" stroke="#182523" stroke-width=".9"/>'
+      // Friendly round turtle head
+      +'<circle cx="42.5" cy="17.8" r="5"/>'
+      // Detective spy hat perched on top of head
+      +'<path d="M36.5 13.4h12v1.6h-12zM38.5 13.4l1-4.2h6l1 4.2z"/>'
+      // Cute round spy spectacles & smile
+      +'<circle cx="41.2" cy="17.4" r="1.45" fill="#182523"/><circle cx="44.7" cy="17.4" r="1.45" fill="#182523"/>'
+      +'<circle cx="41.2" cy="17.4" r=".7" fill="#9ce2ff"/><circle cx="44.7" cy="17.4" r=".7" fill="#9ce2ff"/>'
+      +'<path d="M41.3 20.1q1.7 1.2 3.4 0" fill="none" stroke="#182523" stroke-width="1.15" stroke-linecap="round"/>'
+      +'</svg>'
+  }
   if(kind==='dragonbunny'){
     return '<svg class="vehicle" viewBox="0 0 52 34" fill="currentColor" aria-hidden="true">'
       // Tall bunny ears (one upright, one cute flopped tip)

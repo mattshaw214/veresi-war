@@ -375,6 +375,16 @@ class Sound{
           else deb.connect(dbp).connect(dg).connect(dest)
         }
       }
+    }else if(kind==='spy'){
+      for(const [i,f] of [330,440,587.33].entries()){
+        const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
+        osc.type='triangle'
+        osc.frequency.setValueAtTime(f,t+i*0.04)
+        g.gain.setValueAtTime(gain*0.36,t+i*0.04)
+        g.gain.exponentialRampToValueAtTime(0.001,t+i*0.04+0.14)
+        osc.connect(g).connect(dest)
+        osc.start(t+i*0.04);osc.stop(t+i*0.04+0.16)
+      }
     }else if(kind==='pickup'){
       for(const [i,f] of [659.25,987.77,1318.51].entries()){
         const osc=this.ctx.createOscillator(),g=this.ctx.createGain()
@@ -548,6 +558,8 @@ function updateDriveHelp(){
   const u=drivenUnit()
   const isHeli=!observing&&!flying&&!!(u&&TYPES[u.kind]?.air)
   const isGlider=!observing&&!flying&&!!(u&&TYPES[u.kind]?.glider)
+  const isSpyTurtle=!observing&&!flying&&!!(u&&TYPES[u.kind]?.spy)
+  const isSpyHouse=isSpyTurtle&&!!u?.spy
   const lockHint=pointerLocked
     ?'Esc &nbsp; Unlock mouse'
     :'<b style="color:var(--gold)">Click screen to lock mouse</b>'
@@ -555,11 +567,15 @@ function updateDriveHelp(){
     ?`OBSERVER &nbsp;·&nbsp; Mouse &nbsp; Orbit　·　Shift &nbsp; Zoom　·　N &nbsp; Next Tank　·　Tab &nbsp; Map　·　${lockHint}`
     :flying
       ?`DRONE &nbsp;·&nbsp; WASD &nbsp; Fly/Strafe　·　Mouse &nbsp; Aim &amp; Dive　·　G / Tab &nbsp; Recall　·　${lockHint}`
-      :isHeli
-        ?`GUNSHIP &nbsp;·&nbsp; WASD &nbsp; Fly/Strafe　·　E/C &nbsp; Alt　·　Click/Space &nbsp; MG　·　Right-Click/Q &nbsp; Missiles　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
-        :isGlider
-          ?`DRAGON BUNNY &nbsp;·&nbsp; WASD &nbsp; Run/Glide　·　E/C &nbsp; Flutter Fly　·　Click/Space &nbsp; Bazooka　·　Right-Click/Q &nbsp; Fire Breath　·　F &nbsp; Bomb　·　${lockHint}`
-          :`WASD &nbsp; Drive　·&nbsp; Mouse &nbsp; Aim　·　Click/Space &nbsp; Fire　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
+      :isSpyHouse
+        ?`SPY HOUSE (DISGUISED) &nbsp;·&nbsp; Mouse &nbsp; Survey 1800m　·　Shift/Right-Click &nbsp; Zoom　·　<b style="color:#7ae8d0">X &nbsp; Unpack Turtle</b>　·　Tab &nbsp; Map　·　${lockHint}`
+        :isSpyTurtle
+          ?`SPY TURTLE &nbsp;·&nbsp; WASD &nbsp; Walk　·　Click/Space &nbsp; Spy Dart　·　<b style="color:#7ae8d0">X &nbsp; Enter Spy House</b>　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
+          :isHeli
+            ?`GUNSHIP &nbsp;·&nbsp; WASD &nbsp; Fly/Strafe　·　E/C &nbsp; Alt　·　Click/Space &nbsp; MG　·　Right-Click/Q &nbsp; Missiles　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
+            :isGlider
+              ?`DRAGON BUNNY &nbsp;·&nbsp; WASD &nbsp; Run/Glide　·　E/C &nbsp; Flutter Fly　·　Click/Space &nbsp; Bazooka　·　Right-Click/Q &nbsp; Fire Breath　·　F &nbsp; Bomb　·　${lockHint}`
+              :`WASD &nbsp; Drive　·&nbsp; Mouse &nbsp; Aim　·　Click/Space &nbsp; Fire　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
 }
 
 document.addEventListener('pointerlockchange',()=>{
@@ -688,7 +704,7 @@ function renderArmory(){
   const maxArmor=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].hp+(TYPES[k].shield||0)))
   const maxSpd=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].speed))
   const maxRng=Math.max(...VEHICLE_ORDER.map(k=>Math.max(TYPES[k].range,TYPES[k].altRange||0)))
-  const maxSght=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].sight))
+  const maxSght=Math.max(...VEHICLE_ORDER.map(k=>Math.max(TYPES[k].sight,TYPES[k].spySight||0)))
   const dpsOf=t=>t.damage/t.reload+(t.altDamage?t.altDamage/t.altReload:0)+(t.flameDamage?t.flameDamage/t.flameReload*0.4:0)
   const maxDps=Math.max(...VEHICLE_ORDER.map(k=>dpsOf(TYPES[k])))
 
@@ -730,7 +746,7 @@ function renderArmory(){
         <div class="stat-row"><span>Power</span>${bar(dps,maxDps)}<b>${fpLabel}</b></div>
         <div class="stat-row"><span>Speed</span>${bar(t.speed,maxSpd)}<b>${spdLabel}</b></div>
         <div class="stat-row"><span>Range</span>${bar(rngVal,maxRng)}<b>${rngVal}m</b></div>
-        <div class="stat-row"><span>Optics</span>${bar(t.sight,maxSght)}<b>${t.sight}m</b></div>
+        <div class="stat-row"><span>Optics</span>${bar(Math.max(t.sight,t.spySight||0),maxSght)}<b>${t.spySight?`${t.spySight}m Spy`:`${t.sight}m`}</b></div>
       </div>
       <div class="unit-abilities">${t.abilities.map(a=>`<span>${a}</span>`).join('')}</div>
     </label>`
@@ -874,12 +890,15 @@ function syncModeVisibility(){
   const in3D=viewId!=null
   const observing=currState?.driving==null&&spectateId!=null
   const flying=!!currState?.flying&&!observing
+  const curDriven=drivenUnit()
+  const isSpyHouse=!observing&&!flying&&!!(curDriven&&TYPES[curDriven.kind]?.spy&&curDriven.spy)
   $('command').hidden=in3D
   $('map').hidden=in3D
   $('wheel').hidden=!in3D
   $('world').hidden=!in3D
   $('wheel').classList.toggle('observer',observing)
   $('wheel').classList.toggle('flying',flying)
+  $('wheel').classList.toggle('spyhouse',isSpyHouse)
   $('wheel').classList.toggle('locked',pointerLocked)
   $('nextObs').hidden=!observing
   $('arsenal').hidden=!in3D||observing
@@ -1169,9 +1188,9 @@ function updateHUD(){
   if(!currState||!seat)return
   const team=seat.team
   const mySide=currState.sides[team]
-  const myUnits=currState.units.filter(u=>u.team===team)
+  const myUnits=currState.units.filter(u=>u.team===team&&!u.disguised)
   const mobiles=myUnits.filter(u=>u.kind!=='gun')
-  const allMobiles=currState.units.filter(u=>u.kind!=='gun')
+  const allMobiles=currState.units.filter(u=>!u.disguised&&u.kind!=='gun')
   const guns=myUnits.filter(u=>u.kind==='gun')
   const queuedMobile=currState.queue.filter(q=>q.kind!=='gun').length
   const queuedGuns=currState.queue.filter(q=>q.kind==='gun').length
@@ -1246,6 +1265,26 @@ function updateHUD(){
   const selUnits=pool.filter(u=>selected.has(u.id))
   $('all').hidden=!!mySide.out
   $('stop').hidden=!!mySide.out
+  const selSpies=selUnits.filter(u=>!mySide.out&&u.team===team&&TYPES[u.kind]?.spy)
+  const spyBtn=$('spyToggle')
+  const spySpawnBtn=$('spySpawn')
+  if(!mySide.out&&selSpies.length){
+    const anyUnpacked=selSpies.some(u=>!u.spy)
+    spyBtn.hidden=false
+    spyBtn.classList.toggle('active',!anyUnpacked)
+    spyBtn.innerHTML=anyUnpacked?'Spy House <kbd>X</kbd>':'Unpack <kbd>X</kbd>'
+  }else{
+    spyBtn.hidden=true
+  }
+  if(!mySide.out&&selUnits.length===1&&TYPES[selUnits[0].kind]?.spy&&selUnits[0].spy){
+    const sp=selUnits[0]
+    const isActiveSp=currState.spawnUnit===sp.id
+    spySpawnBtn.hidden=false
+    spySpawnBtn.classList.toggle('active',isActiveSp)
+    spySpawnBtn.textContent=isActiveSp?'Spawning here':'Spawn here'
+  }else{
+    spySpawnBtn.hidden=true
+  }
   if(mySide.out){
     if(selUnits.length){
       const u=selUnits[0]
@@ -1263,8 +1302,10 @@ function updateHUD(){
       $('unitInfo').textContent=mobiles.length?`${mobiles.length} ready`:'None active'
     }else if(selUnits.length===1){
       const u=selUnits[0]
-      $('selectionTitle').textContent=TYPES[u.kind].name
-      $('unitInfo').textContent=`HP ${Math.round(u.hp)}/${u.maxHp}${u.maxShield?` · Shield ${Math.round(u.shield||0)}/${u.maxShield}`:''}${u.reload>0?` · Reload ${u.reload.toFixed(1)}s`:' · Ready'}`
+      $('selectionTitle').textContent=u.spy?`${TYPES[u.kind].name} · Spy House`:TYPES[u.kind].name
+      $('unitInfo').textContent=u.spy
+        ?`HP ${Math.round(u.hp)}/${u.maxHp} · ${u.detected?'COVER BLOWN!':'Disguised'} · ${u.sight||1800}m vision`
+        :`HP ${Math.round(u.hp)}/${u.maxHp}${u.maxShield?` · Shield ${Math.round(u.shield||0)}/${u.maxShield}`:''}${u.reload>0?` · Reload ${u.reload.toFixed(1)}s`:' · Ready'}`
     }else{
       $('selectionTitle').textContent=`${selUnits.length} vehicles selected`
       const counts={}
@@ -1277,17 +1318,23 @@ function updateHUD(){
     $('drive').disabled=mobiles.length===0
   }
 
-  // Production point selector & rally button
+  // Production point selector (controlled points + disguised Spy Houses) & rally button
   const ownedPts=currState.points.map((p,i)=>({p,i})).filter(({p})=>p.owner===team)
+  const spyHouses=myUnits.filter(u=>TYPES[u.kind]?.spy&&u.spy)
   const spIdx=currState.spawnPoint??team
-  const spKey=ownedPts.map(o=>o.i).join(',')
+  const activeSpy=currState.spawnUnit!=null?spyHouses.find(u=>u.id===currState.spawnUnit):null
+  const spVal=activeSpy?`u:${activeSpy.id}`:String(spIdx)
+  const spKey=ownedPts.map(o=>o.i).join(',')+'|'+spyHouses.map(u=>u.id).join(',')
   const selEl=$('spawnSelect')
   if(selEl.dataset.key!==spKey){
     selEl.dataset.key=spKey
-    selEl.innerHTML=ownedPts.map(({p,i})=>`<option value="${i}">${p.name}${p.base?' (Factory)':' (Point)'}</option>`).join('')
+    selEl.innerHTML=[
+      ...ownedPts.map(({p,i})=>`<option value="${i}">${p.name}${p.base?' (Factory)':' (Point)'}</option>`),
+      ...spyHouses.map((u,idx)=>`<option value="u:${u.id}">Spy House #${idx+1} (Covert Spawn)</option>`)
+    ].join('')
   }
-  if(selEl.value!==String(spIdx)&&ownedPts.some(o=>o.i===spIdx))selEl.value=String(spIdx)
-  const hasRally=!!currState.rallies?.[spIdx]
+  if(selEl.value!==spVal&&(activeSpy||ownedPts.some(o=>o.i===spIdx)))selEl.value=spVal
+  const hasRally=activeSpy?!!activeSpy.rally:!!currState.rallies?.[spIdx]
   $('setRally').classList.toggle('gold',placeMode==='rally')
   $('setRally').innerHTML=`${icon('flag')}${placeMode==='rally'?'Click map':(hasRally?'Move rally':'Rally')}`
   $('clearRally').hidden=!hasRally
@@ -1297,10 +1344,17 @@ function updateHUD(){
   $('count').textContent=`${mobiles.length+queuedMobile}/${LIMIT} units · ${guns.length+queuedGuns}/${GUN_LIMIT} guns · ${activeLines}/${cap} lines`
   for(const btn of $('builds').querySelectorAll('[data-build]')){
     const kind=btn.dataset.build
-    const fixed=!!TYPES[kind]?.fixed
-    const atCap=fixed?(guns.length+queuedGuns>=GUN_LIMIT):(mobiles.length+queuedMobile>=LIMIT)
+    const spec=TYPES[kind]
+    const fixed=!!spec?.fixed
+    const kindCount=myUnits.filter(u=>u.kind===kind).length+currState.queue.filter(q=>q.kind===kind).length
+    const atTypeCap=!!spec?.maxCount&&kindCount>=spec.maxCount
+    const atCap=atTypeCap||(fixed?(guns.length+queuedGuns>=GUN_LIMIT):(mobiles.length+queuedMobile>=LIMIT))
     btn.disabled=mySide.out||currState.queue.length>=ECON.maxQueue||atCap
     btn.classList.toggle('gold',placeMode==='gun'&&fixed)
+    if(spec?.maxCount){
+      const sub=btn.querySelector('small')
+      if(sub)sub.textContent=`${kindCount}/${spec.maxCount} · ${spec.seconds}s`
+    }
   }
 
   // Queue buttons with live build progress bars
@@ -1350,9 +1404,11 @@ function updateHUD(){
           ?'Click anywhere on the map to set the rally station for this spawn point · Right-click or Esc to cancel'
           :placingMark
             ?`Click the map to place a ${MARK_LABEL[placingMark].toLowerCase()} marker for allies · Right-click or Esc to cancel`
-            :selUnits.length>0
-              ?'Right-click to move or attack · H to hold · Tab to drive · Double-click a tank to take the wheel'
-              :'Click a controlled point to produce there · 1/2/3 to mark for allies · R or right-click to set rally · Click/drag tanks · A for all'
+            :selSpies.length>0
+              ?'Press X to disguise as a village house (1800m vision & covert spawn) · Right-click to move · Tab to drive'
+              :selUnits.length>0
+                ?'Right-click to move or attack · H to hold · Tab to drive · Double-click a tank to take the wheel'
+                :'Click a controlled point to produce there · 1/2/3 to mark for allies · R or right-click to set rally · Click/drag tanks · A for all'
 
   // Driver / Observer 3D HUD
   const active3D=currState.driving??(mySide.out?spectateId:null)
@@ -1365,17 +1421,20 @@ function updateHUD(){
       const kmh=Math.round(Math.abs(u.speed)*3.6)
       const isHeli=!!TYPES[u.kind]?.air
       const isGlider=!!TYPES[u.kind]?.glider
+      const isSpy=!!TYPES[u.kind]?.spy
       const altTxt=isHeli?` · Alt ${Math.round(u.alt||18)}m`:isGlider&&(u.alt||0)>0.8?` · Flutter ${Math.round(u.alt)}m`:''
-      const weapTxt=isHeli
-        ?`MG ${u.reload>0?`${u.reload.toFixed(1)}s`:'Ready'} · Missiles ${(u.altReload||0)>0?`${u.altReload.toFixed(1)}s`:'Ready'}`
-        :isGlider
-          ?`Bazooka ${u.reload>0?`${u.reload.toFixed(1)}s`:'Ready'} · Fire Breath Ready`
-          :(u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready')
+      const weapTxt=isSpy
+        ?(u.spy?(u.detected?'COVER BLOWN! · Press X to unpack':`Disguised · ${u.sight||1800}m vision · X Unpack`):`Spy Dart ${u.reload>0?`${u.reload.toFixed(1)}s`:'Ready'} · X Spy House`)
+        :isHeli
+          ?`MG ${u.reload>0?`${u.reload.toFixed(1)}s`:'Ready'} · Missiles ${(u.altReload||0)>0?`${u.altReload.toFixed(1)}s`:'Ready'}`
+          :isGlider
+            ?`Bazooka ${u.reload>0?`${u.reload.toFixed(1)}s`:'Ready'} · Fire Breath Ready`
+            :(u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready')
       $('driver').innerHTML=observing
         ?`${shield(u.team)}<div class="copy"><h2>OBSERVER · ${BASES[u.team].name} ${TYPES[u.kind].name}</h2><small>${kmh} km/h${altTxt} · Read-only</small>${vitalBars(u)}</div>`
         :flying&&myDrone
           ?`${shield(team)}<div class="copy"><h2>KAMIKAZE DRONE</h2><small>Alt ${Math.max(4,Math.round(myDrone.y-height(myDrone.x,myDrone.z)))}m · ${Math.max(0,myDrone.left??0).toFixed(1)}s left</small>${vitalBars(u)}</div>`
-          :`${shield(team)}<div class="copy"><h2>${TYPES[u.kind].name}</h2><small>${kmh} km/h${altTxt} · ${weapTxt}</small>${vitalBars(u)}</div>`
+          :`${shield(team)}<div class="copy"><h2>${u.spy?`${TYPES[u.kind].name} · SPY HOUSE`:TYPES[u.kind].name}</h2><small>${u.spy?'':`${kmh} km/h${altTxt} · `}${weapTxt}</small>${vitalBars(u)}</div>`
       if(!observing){
         const bombs=currState.bombs??0
         const bombCd=currState.bombCooldown??0
@@ -1502,7 +1561,7 @@ function renderInfoModal(){
           <td class="num">${t.shield||'—'}</td>
           <td class="num">${t.speed?`${t.speed} m/s${t.air?' (Air)':t.glider?' (Glide)':''}`:'Fixed'}</td>
           <td class="num">${Math.max(t.range,t.altRange||0)}m</td>
-          <td class="num">${t.sight}m</td>
+          <td class="num">${t.spySight?`${t.sight}/${t.spySight}m`:`${t.sight}m`}</td>
           <td class="num">${weap}</td>
         </tr>`}).join('')}
       </tbody>
@@ -1606,11 +1665,12 @@ function renderDriveLabels(labels,state){
       color=MARK_COLOR[mark.kind]||'#e5c27b'
     }else{
       const u=state.units.find(v=>v.id===item.id)
-      if(!u)continue
+      if(!u||u.disguised)continue
       const hpPct=Math.round((u.hp/u.maxHp)*100)
       const allyTag=seat&&u.team!==seat.team&&isAllied(state,seat.team,u.team)?'Ally · ':''
-      text=`${allyTag}${SHORT_NAME[u.kind]} · ${Math.round(item.distance)}m${hpPct<100?` (${hpPct}%)`:''}`
-      color=TEAM_COLOR[u.team]
+      const nameTag=u.spy?(u.detected?'Spy House (Spotted!)':'Spy House'):SHORT_NAME[u.kind]
+      text=`${allyTag}${nameTag} · ${Math.round(item.distance)}m${hpPct<100?` (${hpPct}%)`:''}`
+      color=u.spy&&u.detected?'#ff5a45':TEAM_COLOR[u.team]
     }
     span.hidden=false
     span.textContent=text
@@ -1997,6 +2057,23 @@ $('stop').addEventListener('click',()=>{
   send({type:'stop',ids:[...selected]})
 })
 
+$('spyToggle').addEventListener('click',()=>{
+  if(!currState||!seat)return
+  const ids=currState.units.filter(u=>u.team===seat.team&&TYPES[u.kind]?.spy&&selected.has(u.id)).map(u=>u.id)
+  if(!ids.length)return
+  sfx.unlock()
+  sfx.play('spy',0.55)
+  send({type:'spy',ids})
+})
+
+$('spySpawn').addEventListener('click',()=>{
+  if(!currState||!seat)return
+  const sp=currState.units.find(u=>u.team===seat.team&&TYPES[u.kind]?.spy&&u.spy&&selected.has(u.id))
+  if(!sp)return
+  send({type:'spawnPoint',unit:sp.id})
+  toast('Producing vehicles from Spy House!',1800)
+})
+
 $('drive').addEventListener('click',()=>triggerDriveUnit(null))
 $('return').addEventListener('click',()=>{
   if(currState?.flying)send({type:'drone'})
@@ -2005,8 +2082,14 @@ $('return').addEventListener('click',()=>{
 $('nextObs').addEventListener('click',nextSpectate)
 
 $('spawnSelect').addEventListener('change',e=>{
-  const pt=Number(e.target.value)
-  if(Number.isInteger(pt))send({type:'spawnPoint',point:pt})
+  const v=String(e.target.value)
+  if(v.startsWith('u:')){
+    const id=Number(v.slice(2))
+    if(Number.isInteger(id))send({type:'spawnPoint',unit:id})
+  }else{
+    const pt=Number(v)
+    if(Number.isInteger(pt))send({type:'spawnPoint',point:pt})
+  }
 })
 
 $('setRally').addEventListener('click',()=>{
@@ -2017,7 +2100,8 @@ $('setRally').addEventListener('click',()=>{
 $('clearRally').addEventListener('click',()=>{
   if(!currState)return
   placeMode=null
-  send({type:'rally',point:currState.spawnPoint,x:null,z:null})
+  if(currState.spawnUnit!=null)send({type:'rally',unit:currState.spawnUnit,x:null,z:null})
+  else send({type:'rally',point:currState.spawnPoint,x:null,z:null})
   toast('Rally point cleared',1600)
 })
 
@@ -2031,7 +2115,8 @@ $('builds').addEventListener('click',e=>{
     updateHUD()
   }else{
     placeMode=null
-    send({type:'build',kind,point:currState?.spawnPoint})
+    if(currState?.spawnUnit!=null)send({type:'build',kind,unit:currState.spawnUnit})
+    else send({type:'build',kind,point:currState?.spawnPoint})
   }
 })
 
@@ -2113,6 +2198,18 @@ mapCanvas.addEventListener('pointerdown',e=>{
     }
     const ids=[...selected]
     if(!ids.length){
+      if(currState.spawnUnit!=null){
+        const spUnit=currState.units.find(u=>u.id===currState.spawnUnit&&u.team===seat.team&&u.spy)
+        if(spUnit&&distance(world,spUnit)<90&&spUnit.rally){
+          send({type:'rally',unit:spUnit.id,x:null,z:null})
+          toast('Spy House rally cleared',1600)
+          return
+        }
+        const tx=clamp(world.x,4,SIZE-4),tz=clamp(world.z,4,SIZE-4)
+        send({type:'rally',unit:currState.spawnUnit,x:Math.round(tx),z:Math.round(tz)})
+        map.addPing(tx,tz,'#7ae8d0','rally')
+        return
+      }
       const spIdx=currState.spawnPoint??seat.team
       const spPt=currState.points[spIdx]
       if(spPt&&distance(world,spPt)<120&&currState.rallies?.[spIdx]){
@@ -2156,7 +2253,8 @@ mapCanvas.addEventListener('pointerdown',e=>{
     }
     if(placeMode==='rally'){
       const tx=clamp(world.x,4,SIZE-4),tz=clamp(world.z,4,SIZE-4)
-      send({type:'rally',point:currState.spawnPoint,x:Math.round(tx),z:Math.round(tz)})
+      if(currState.spawnUnit!=null)send({type:'rally',unit:currState.spawnUnit,x:Math.round(tx),z:Math.round(tz)})
+      else send({type:'rally',point:currState.spawnPoint,x:Math.round(tx),z:Math.round(tz)})
       map.addPing(tx,tz,'#7ae8d0','rally')
       placeMode=null
       updateHUD()
@@ -2288,7 +2386,8 @@ window.addEventListener('pointerdown',e=>{
   sfx.unlock()
   if(!locked)requestLock()
   if(e.button===0){
-    if(!observing&&!currState.flying){
+    const u=drivenUnit()
+    if(!observing&&!currState.flying&&!(u?.kind==='spyturtle'&&u.spy)){
       mouseDownWorld=true
       fireQueued=true
       sendDriveInput(true)
@@ -2318,8 +2417,9 @@ window.addEventListener('mousemove',e=>{
   const sens=zoomScope?0.0011:0.0024
   const u=drivenUnit()
   const isFlyer=!currState.flying&&!!(u&&(TYPES[u.kind]?.air||TYPES[u.kind]?.glider))
-  const pMin=currState.flying?DRONE.pitchMin:isFlyer?-1.05:-0.48
-  const pMax=currState.flying?DRONE.pitchMax:isFlyer?0.55:0.28
+  const isSpyHouse=!currState.flying&&!!(u&&TYPES[u.kind]?.spy&&u.spy)
+  const pMin=currState.flying?DRONE.pitchMin:isFlyer?-1.05:isSpyHouse?-0.68:-0.48
+  const pMax=currState.flying?DRONE.pitchMax:isFlyer?0.55:isSpyHouse?0.35:0.28
   if(document.pointerLockElement){
     // Ignore occasional OS cursor-warp spikes right after lock/unlock
     if(Math.abs(e.movementX)<300&&Math.abs(e.movementY)<300){
@@ -2384,6 +2484,16 @@ window.addEventListener('keydown',e=>{
       return
     }
     if(currState.driving!=null){
+      if(e.code==='KeyX'&&!e.repeat&&!currState.flying){
+        const u=drivenUnit()
+        if(u&&TYPES[u.kind]?.spy){
+          e.preventDefault()
+          sfx.unlock()
+          sfx.play('spy',0.55)
+          send({type:'spy',ids:[u.id]})
+          return
+        }
+      }
       if(e.code==='KeyF'&&!e.repeat){
         e.preventDefault()
         sfx.unlock()
@@ -2448,11 +2558,21 @@ window.addEventListener('keydown',e=>{
     if(e.code==='KeyR'){
       if(e.shiftKey){
         placeMode=null
-        send({type:'rally',point:currState.spawnPoint,x:null,z:null})
+        if(currState.spawnUnit!=null)send({type:'rally',unit:currState.spawnUnit,x:null,z:null})
+        else send({type:'rally',point:currState.spawnPoint,x:null,z:null})
         toast('Rally point cleared',1600)
       }else{
         placeMode=placeMode==='rally'?null:'rally'
         updateHUD()
+      }
+      return
+    }
+    if(e.code==='KeyX'&&!e.repeat){
+      const ids=currState.units.filter(u=>u.team===seat.team&&TYPES[u.kind]?.spy&&selected.has(u.id)).map(u=>u.id)
+      if(ids.length){
+        sfx.unlock()
+        sfx.play('spy',0.55)
+        send({type:'spy',ids})
       }
       return
     }

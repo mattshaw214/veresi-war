@@ -673,9 +673,126 @@ function dragonBunnyModel(color,detail) {
   return [body.geometry(),head.geometry(),bazooka.geometry(),leftWing.geometry(),rightWing.geometry()]
 }
 
+// Spy Turtle: domed paneled turtle shell, 4 sturdy legs with cute toes,
+// round spy glasses and detective fedora hat — straight from the drawing!
+function spyTurtleModel(color,detail) {
+  const team=pigment(color,1.25)
+  const shellMain=0x587943
+  const shellDark=0x3c562c
+  const shellLite=0x739657
+  const plastron=0xc8b885
+  const skin=0x7fa45a
+  const skinDark=0x638443
+  const toeCol=0xb8c48d
+  const hatDark=0x2a313a
+  const hatBrim=0x20262e
+  const glassFrame=0x171b20
+  const lens=0x9ce2ff
+  const brass=0x9a8450
+
+  const body=new Model(), head=new Model(), dart=new Model(), legsA=new Model(), legsB=new Model()
+
+  // 1. Flat shell rim / plastron lip (signature horizontal shelf in the drawing!)
+  body.loft(plastron,ring(1.82,3.4,5.0,.85,0),ring(2.08,3.95,5.75,.95,0))
+  body.loft(shellDark,ring(2.08,3.95,5.75,.95,0),ring(2.3,3.85,5.55,.92,0))
+  // 2. High-domed paneled turtle shell
+  body.loft(shellMain,ring(2.3,3.75,5.35,.9,0),ring(3.25,3.2,4.5,.82,0))
+  body.loft(shellMain,ring(3.25,3.2,4.5,.82,0),ring(4.15,2.25,3.15,.6,0))
+  body.loft(shellLite,ring(4.15,2.25,3.15,.6,0),ring(4.65,1.15,1.55,.32,0))
+  // Bold geometric scute plates & team-colored side spy badges
+  body.box(shellDark,0,4.56,0,1.05,0.22,1.35)
+  for(const z of [-1.45,0,1.45]) {
+    body.box(shellLite,0,3.92-Math.abs(z)*0.22,z,1.35,0.26,0.95,z*0.24,0,0)
+  }
+  for(const s of [-1,1]) {
+    body.box(shellDark,s*1.45,3.12,0.05,0.24,1.1,1.7,0,0,s*0.42)
+    body.box(team,s*1.58,2.95,0.05,0.14,0.52,1.2,0,0,s*0.42)
+    body.box(shellLite,s*1.25,3.02,1.55,0.22,0.95,1.05,0.25,s*0.35,s*0.38)
+    body.box(shellLite,s*1.25,3.02,-1.55,0.22,0.95,1.05,-0.25,-s*0.35,s*0.38)
+  }
+  // Cute stubby turtle tail at rear
+  body.cyl(skinDark,0,1.88,-2.95,0.24,0.75,7,'z')
+  // Secret folded house-roof hatch detail on top of shell
+  if(detail) {
+    body.box(0x9e4b35,0,4.72,-0.15,0.42,0.12,0.62)
+  }
+
+  // 3. Four chunky columnar turtle legs with 3 cute scalloped toes (pivoted at y=2.0 in drive.js)
+  const addLeg=(m,lx,lz)=>{
+    // Leg column relative to hip pivot y=2.0 (extends down from 0.1 to -1.96)
+    m.loft(skin,ring(-1.96,0.88,0.95,.22,lz).map(([x,y,z])=>[x+lx,y,z]),
+      ring(0.05,0.78,0.86,.2,lz).map(([x,y,z])=>[x+lx,y,z]))
+    // 3 adorable little toes along the front edge of each foot
+    for(const tx of [-0.26,0,0.26]) {
+      m.box(toeCol,lx+tx,-1.84,lz+0.44,0.2,0.24,0.26)
+    }
+  }
+  // Alternating walking pairs: A = front-left + back-right, B = front-right + back-left
+  addLeg(legsA,1.18,1.52)
+  addLeg(legsA,-1.18,-1.52)
+  addLeg(legsB,-1.18,1.52)
+  addLeg(legsB,1.18,-1.52)
+
+  // 4. Friendly smiling turtle head wearing round spy glasses & detective hat (pivots at (0,2.25,2.95))
+  head.cyl(skinDark,0,-0.08,-0.28,0.42,0.85,9,'z')
+  head.loft(skin,ring(-0.55,1.25,1.28,.36,0.35),ring(0.15,1.62,1.64,.46,0.42))
+  head.loft(skin,ring(0.15,1.62,1.64,.46,0.42),ring(0.75,1.22,1.25,.35,0.35))
+  // Cute nose & happy spy smile
+  head.box(skinDark,0,-0.02,1.26,0.24,0.16,0.16)
+  head.box(0x2a3326,0,-0.26,1.19,0.56,0.08,0.12)
+  // Round spy spectacles (frames + shiny lenses + bridge + temples!)
+  head.box(glassFrame,0,0.22,1.24,0.34,0.07,0.08)
+  for(const s of [-1,1]) {
+    head.cyl(glassFrame,s*0.36,0.22,1.22,0.29,0.12,14,'z')
+    head.cyl(lens,s*0.36,0.22,1.26,0.22,0.08,12,'z')
+    head.cyl(0x161b22,s*0.36,0.22,1.29,0.08,0.06,8,'z')
+    head.box(glassFrame,s*0.74,0.22,0.82,0.07,0.07,0.86)
+  }
+  // Classic dark detective spy hat / fedora perched on top of head!
+  head.loft(hatBrim,ring(0.7,1.72,1.88,.48,0.32),ring(0.84,1.68,1.84,.46,0.32))
+  head.loft(hatDark,ring(0.84,1.14,1.28,.3,0.3),ring(1.06,1.1,1.22,.28,0.3))
+  // Team-colored spy hatband
+  head.loft(team,ring(0.86,1.17,1.31,.3,0.3),ring(1.02,1.15,1.29,.3,0.3))
+  // Pinched fedora crown
+  head.loft(hatDark,ring(1.02,1.08,1.2,.28,0.3),ring(1.52,0.82,0.94,.22,0.26))
+  head.box(hatBrim,0,1.52,0.26,0.18,0.1,0.78)
+
+  // 5. Concealed mini silenced spy-dart nozzle tucked below right cheek
+  dart.cyl(brass,-0.78,-0.32,0.55,0.11,1.35,8,'z')
+  dart.cyl(hatBrim,-0.78,-0.32,1.28,0.14,0.28,8,'z')
+
+  return [body.geometry(),head.geometry(),dart.geometry(),legsA.geometry(),legsB.geometry()]
+}
+
+// Disguised Spy Turtle house: pure Hungarian village house for enemies,
+// plus a sneaky rotating chimney spy-periscope & subtle team trim for allies!
+export function spyHouseModel(houseKind=0,color=null,detail=true,ally=false) {
+  const kind=Math.max(0,Math.min(5,houseKind|0))
+  const houseGeo=houseModel(kind,detail)
+  if(!ally) return [houseGeo]
+  const team=pigment(color||'#418fc1',1.25)
+  const w=kind%2?8.6:9.3, d=kind%3===0?10.3:9.5
+  const levels=kind===2||kind===5?2:1
+  const h=levels*3.1+.63, rise=kind===3?3.7:2.6
+  // Rotating spy periscope peeking out of the chimney (mounted at chimney top)
+  const peri=new Model()
+  peri.cyl(0x2a313a,0,0.85,0,0.18,1.7,10)
+  peri.box(0x2a313a,0,1.78,0.22,0.44,0.42,0.68)
+  peri.cyl(0x7de6ff,0,1.78,0.56,0.16,0.1,10,'z')
+  peri.box(team,0,1.42,0,0.48,0.16,0.48)
+  // Tiny detective hat on top of the spy periscope!
+  peri.box(0x20262e,0,2.04,0.18,0.66,0.08,0.72)
+  peri.box(0x2f3842,0,2.22,0.18,0.42,0.3,0.46)
+  // Subtle team-colored doorstep mat on the house base
+  const badge=new Model()
+  badge.box(team,0,0.15,d/2+0.55,2.4,0.16,1.1)
+  return [houseGeo,peri.geometry(),badge.geometry(),{px:w*.28,py:h+rise*.56+1.4,pz:-d*.25}]
+}
+
 export function vehicleModel(kind,color,detail) {
   if(kind==='heli') return heliModel(color,detail)
   if(kind==='dragonbunny') return dragonBunnyModel(color,detail)
+  if(kind==='spyturtle') return spyTurtleModel(color,detail)
   const team=pigment(color,1.4), armor=pigment(0x7d8268).lerp(pigment(color),.315)
   const body=new Model(), head=new Model(), barrelParts=new Model()
   const heavy=kind==='heavy'||kind==='gun'

@@ -564,3 +564,79 @@ test('ally map markers are shared with co-op partners and hidden from enemies',(
   assert.equal(g.command(1,{type:'mark',kind:'rally',x:2500,z:2500}),false)
   assert.equal(g.command(1,{type:'unmark',id:own.find(m=>m.kind==='danger').id}),false)
 })
+
+test('Spy Turtle enforces 2-per-army cap, disguises as a village house with 1800m vision, and serves as a covert spawn point',()=>{
+  const g=new Game([],0,[0,0,1],[['tank','scout','spyturtle','gun'],null,null])
+  const turtles0=own(g,0).filter(u=>u.kind==='spyturtle')
+  assert.equal(turtles0.length,1,'starts with 1 Spy Turtle when equipped in deck')
+  const turtle=turtles0[0]
+
+  // Max 2 per army (alive + queued)
+  g.sides[0].cash=5000
+  assert.equal(g.command(0,{type:'build',kind:'spyturtle'}),true,'can queue 2nd Spy Turtle')
+  assert.equal(g.command(0,{type:'build',kind:'spyturtle'}),false,'cannot exceed 2 Spy Turtles per army')
+  assert.equal(g.command(0,{type:'cancel',index:0}),true)
+
+  // Cannot spawn from an unpacked Spy Turtle
+  assert.equal(g.command(0,{type:'spawnPoint',unit:turtle.id}),false,'must be in Spy Mode to become a spawn point')
+
+  // Move to open ground, enter Spy Mode -> stops, huge 1800m+ vision, disguised as house to enemy
+  place(turtle,3000,3000)
+  const normalSight=spotting(turtle)
+  assert.ok(g.command(0,{type:'spy',ids:[turtle.id]}),'can enter Spy Mode')
+  assert.equal(turtle.spy,true)
+  assert.equal(turtle.speed,0)
+  assert.ok(spotting(turtle)>=1800&&spotting(turtle)>normalSight+800,'Spy Mode dramatically expands map vision')
+
+  // Place enemy tank 200m away (in direct enemy LOS, outside 90m reveal radius)
+  const foe=own(g,2).find(u=>u.kind==='tank')
+  const foeScout=own(g,2).find(u=>u.kind==='scout')
+  place(foe,3000,3200)
+  place(foeScout,3000,4500) // far away
+  // Move other team 0/1 units far so only turtle is near foe
+  for(const u of g.units)if(u.id!==turtle.id&&u.id!==foe.id&&u.id!==foeScout.id)place(u,u.team===2?5000:600,u.team===2?5000:600)
+
+  // Verify disguised Spy House spots distant enemy tank >1100m away via massive spy vision + chimney optics
+  const farFoe=own(g,2).find(u=>u.id!==foe.id&&u.id!==foeScout.id)
+  if(farFoe){
+    place(farFoe,3000,1900)
+    assert.ok(g.sees(0,farFoe),'disguised Spy House spots distant enemies across >1km')
+    assert.ok(g.sees(1,farFoe),'co-op ally shares Spy House vision')
+  }
+
+  const foeSnap=g.snapshot(2).units.find(u=>u.id===turtle.id)
+  assert.ok(foeSnap,'enemy sees the disguised house silhouette in LOS')
+  assert.equal(foeSnap.kind,'house','enemy sees a house instead of a Spy Turtle')
+  assert.equal(foeSnap.disguised,true)
+  assert.equal(foeSnap.team,-1,'no team leak while disguised')
+
+  // Enemy tank ignores disguised Spy House and does not auto-fire
+  const hpBefore=turtle.hp
+  play(g,1.0)
+  assert.equal(turtle.hp,hpBefore,'enemy auto-targeting ignores undetected Spy House')
+  assert.equal(g.snapshot(0).units.find(u=>u.id===turtle.id).detected,undefined,'owner sees disguised status')
+
+  // Covert forward vehicle spawning & rally from Spy House
+  assert.equal(g.command(0,{type:'spawnPoint',unit:turtle.id}),true,'disguised Spy Turtle can become vehicle spawn point')
+  assert.equal(g.command(0,{type:'rally',unit:turtle.id,x:3160,z:3000}),true,'can set rally point from Spy House')
+  const beforeIds=new Set(own(g,0).map(u=>u.id))
+  g.sides[0].cash=5000
+  assert.equal(g.command(0,{type:'build',kind:'scout',unit:turtle.id}),true)
+  play(g,TYPES.scout.seconds+1)
+  const spawned=own(g,0).find(u=>u.kind==='scout'&&!beforeIds.has(u.id))
+  assert.ok(spawned,'vehicle finishes building from Spy House')
+  assert.ok(Math.hypot(spawned.x-turtle.x,spawned.z-turtle.z)<240,'spawned vehicle emerges right at the Spy House, not home base')
+  assert.ok(Math.hypot(spawned.x-BASES[0].x,spawned.z-BASES[0].z)>500,'spawned far away from home factory')
+
+  // Enemy Scout closing within 150m blows the Spy House disguise
+  place(foeScout,3000,3120)
+  const revealed=g.snapshot(2).units.find(u=>u.id===turtle.id)
+  assert.equal(revealed.kind,'spyturtle','close enemy Scout reveals the Spy Turtle')
+  assert.equal(revealed.detected,true)
+  assert.equal(g.snapshot(0).units.find(u=>u.id===turtle.id).detected,true,'owner is alerted that cover is blown')
+
+  // Issuing a move order unpacks Spy Mode and resets spawnUnit cleanly
+  assert.ok(g.command(0,{type:'order',ids:[turtle.id],x:2900,z:3000}))
+  assert.equal(turtle.spy,false,'moving unpacks Spy Mode')
+  assert.equal(g.sides[0].spawnUnit,null,'unpacking clears Spy House as active spawn point')
+})
