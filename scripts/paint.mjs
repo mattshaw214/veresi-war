@@ -46,16 +46,39 @@ try{
     for(let i=-2000;i<2000;i+=12)c.fillRect(i,-2600,3,5200)
     c.restore()
   }
+  for(const p of t.wetlands||[]){
+    fill(p,atlas?'#6d8458':'#5c784c')
+    stroke(p,atlas?'rgba(58,82,52,.42)':'rgba(46,70,48,.34)',4)
+    c.save();path(p);c.clip()
+    c.strokeStyle=atlas?'rgba(78,98,48,.38)':'rgba(62,86,46,.3)'
+    c.lineWidth=1.5
+    const [ox,oz]=p[0]
+    for(let i=-40;i<80;i++){
+      const x=ox+((i*37)%220)-40,z=oz+((i*53)%220)-40
+      c.beginPath();c.moveTo(x,z);c.lineTo(x+2,z-9-r()*6);c.stroke()
+    }
+    c.restore()
+  }
   for(const p of t.towns)fill(p,atlas?'#c7bc93':'#aba976')
-  for(const p of t.woods)fill(p,atlas?'#788e59':'#697f46')
-  if(atlas){
-    for(const [x,z,size] of t.trees){
-      for(let j=0;j<6;j++){
-        const a=x+(r()-.5)*85,b=z+(r()-.5)*85,s=(.55+r())*size*1.3
-        dot(a+5,b+7,s,'rgba(44,59,39,.3)')
-        dot(a,b,s,pick(['#7e915b','#899962','#718754','#667e4b','#859760']))
-        dot(a-s*.26,b-s*.32,s*.55,'rgba(194,197,122,.22)')
-      }
+  for(const p of t.woods){
+    fill(p,atlas?'#3f5a30':'#345028')
+    const xs=p.map(q=>q[0]),zs=p.map(q=>q[1])
+    const minX=Math.min(...xs),maxX=Math.max(...xs),minZ=Math.min(...zs),maxZ=Math.max(...zs)
+    c.save();path(p);c.clip()
+    const step=atlas?16:22
+    for(let z=minZ;z<maxZ;z+=step)for(let x=minX;x<maxX;x+=step){
+      const a=x+(r()-.5)*step,b=z+(r()-.5)*step,s=step*(.55+r()*.45)
+      dot(a,b,s,pick(atlas?['#4a6736','#54703c','#3d582c','#5b7840']:['#3f5c2c','#486834','#355026','#4e6e38']))
+    }
+    c.restore()
+  }
+  for(const [x,z,size] of t.trees){
+    const crowns=atlas?8:5
+    for(let j=0;j<crowns;j++){
+      const a=x+(r()-.5)*size*1.15,b=z+(r()-.5)*size*1.15,s=(.72+r()*.7)*size*(atlas?1.05:.82)
+      dot(a+4,b+6,s,'rgba(28,42,24,.38)')
+      dot(a,b,s,pick(['#5d7a3c','#6b8844','#4e6c34','#3f5c2c','#73904a']))
+      dot(a-s*.22,b-s*.28,s*.48,'rgba(168,184,96,.2)')
     }
   }
   for(const p of t.streams)stroke(p,atlas?'#749e98':'#558878',atlas?6:2.5)

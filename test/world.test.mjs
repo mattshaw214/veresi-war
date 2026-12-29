@@ -2,6 +2,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {BASES,height,walkable,roadAt,lineOfSight,terrain,project} from '../public/world.js'
 
+function contains(path,x,z){
+  let inside=false
+  for(let i=0,j=path.length-1;i<path.length;j=i++){
+    const [a,b]=path[i],[c,d]=path[j]
+    if((b>z)!==(d>z)&&x<(c-a)*(z-b)/(d-b)+a)inside=!inside
+  }
+  return inside
+}
+const inWater=(x,z)=>terrain.water.some(p=>contains(p,x,z))
+const inWood=(x,z)=>terrain.woods.some(p=>contains(p,x,z))
+const treesNear=(x,z,r)=>terrain.trees.filter(([tx,tz])=>Math.hypot(tx-x,tz-z)<r).length
+
 test('town spacing, ridge elevation, lake shore and buildings use the same metre grid',()=>{
   const [v,e,s] = BASES
   const gap = (a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
@@ -23,4 +35,43 @@ test('town spacing, ridge elevation, lake shore and buildings use the same metre
   // Verify buildings block low-angle line of sight
   const [hx,hz] = terrain.houses[10]
   assert.equal(lineOfSight({x:hx-28,z:hz},{x:hx+28,z:hz},0),false)
+})
+
+test('Veresegyház lake chain and local ponds stay water where OSM places them',()=>{
+  const lakes=[
+    ['Öreg-tó',1330,3476],
+    ['Ivacsi-tó',1020,3950],
+    ['Pamut-tó',1200,4500],
+    ['Álomhegyi-tó',400,5200],
+    ['Horgásztó',3270,1470],
+    ['Csurgó-tó',1400,410]
+  ]
+  for(const [name,x,z] of lakes){
+    assert.equal(inWater(x,z),true,`${name} should be water at ${x},${z}`)
+    assert.equal(walkable(x,z),false,`${name} should block tanks`)
+  }
+  for(const b of BASES) assert.equal(inWater(b.x,b.z),false)
+})
+
+test('OSM wetlands around the lake chain are kept as marsh, not farmland',()=>{
+  assert.ok(Array.isArray(terrain.wetlands), 'terrain.wetlands should exist')
+  assert.ok(terrain.wetlands.length>=15, `expected lake-chain wetlands, got ${terrain.wetlands.length}`)
+  const floatingFen=project(47.649,19.279)
+  assert.ok(terrain.wetlands.some(p=>contains(p,...floatingFen))||inWater(...floatingFen))
+})
+
+test('mapped forests carry a dense tree canopy at the real wood locations',()=>{
+  const forests=[
+    ['Gödöllő hills east of Margita',5000,3200,220],
+    ['north of Erdőkertes',2500,500,140],
+    ['Fenyves south of the lake chain',1800,4600,180]
+  ]
+  for(const [name,x,z,need] of forests){
+    assert.equal(inWood(x,z),true,`${name} should be forest`)
+    const nearby=terrain.trees.filter(([tx,tz])=>Math.hypot(tx-x,tz-z)<120)
+    assert.ok(nearby.length>=need,`${name} needs a thick canopy, got ${nearby.length} trees`)
+    const avg=nearby.reduce((sum,[, ,size])=>sum+size,0)/nearby.length
+    assert.ok(avg>=16,`${name} trees should be full-crowned, average size ${avg.toFixed(1)}`)
+  }
+  assert.equal(inWood(BASES[0].x,BASES[0].z),false)
 })

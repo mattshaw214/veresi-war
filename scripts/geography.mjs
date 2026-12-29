@@ -18,7 +18,7 @@ function altitude(x,z){
 const heights=[]
 for(let j=0;j<=250;j++)for(let i=0;i<=250;i++)heights.push(altitude(24*i,24*j))
 
-const map={heights,roads:[],rail:[],streams:[],water:[],woods:[],fields:[],towns:[],houses:[],trees:[],labels:[]}
+const map={heights,roads:[],rail:[],streams:[],water:[],woods:[],wetlands:[],fields:[],towns:[],houses:[],trees:[],labels:[]}
 const buildingCenters=[]
 const namedRoadSegs=new Map()
 const xy=p=>project(p.lat,p.lon)
@@ -63,6 +63,7 @@ for(const e of input.elements){
     else if(t.waterway)map.streams.push(path)
     else if(t.natural==='water')map.water.push(path)
     else if(['wood','scrub'].includes(t.natural)||t.landuse==='forest')map.woods.push(path)
+    else if(t.natural==='wetland')map.wetlands.push(path)
     else if(['residential','industrial','commercial','retail'].includes(t.landuse))map.towns.push(path)
     else map.fields.push(path)
   }
@@ -220,11 +221,24 @@ const woods=map.woods.map(path=>{
   const xs=path.map(p=>p[0]),zs=path.map(p=>p[1])
   return [Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs),path]
 })
-for(let i=0;i<32000;i++){
+function inWoods(x,z){
+  return woods.some(([a,b,c,d,p])=>a<x&&x<c&&b<z&&z<d&&contains(p,x,z))
+}
+function plant(x,z,size){
+  if(!clear(x,z,145,68)||houseTooClose(x,z,13)||roadTooClose(x,z,-2))return
+  map.trees.push([Math.round(x),Math.round(z),size])
+}
+// Closed canopy inside mapped OSM woods: 11 m spacing and full crowns so interiors read as thick forest.
+for(let z=22;z<5978;z+=11){
+  for(let x=22;x<5978;x+=11){
+    const px=x+(rnd()-.5)*7,pz=z+(rnd()-.5)*7
+    if(inWoods(px,pz))plant(px,pz,16+Math.round(rnd()*11))
+  }
+}
+// Sparse smaller trees in open country.
+for(let i=0;i<900;i++){
   const x=Math.floor(rnd()*6000),z=Math.floor(rnd()*6000)
-  if(rnd()>.022&&!woods.some(([a,b,c,d,p])=>a<x&&x<c&&b<z&&z<d&&contains(p,x,z)))continue
-  if(!clear(x,z,145,68)||houseTooClose(x,z,13)||roadTooClose(x,z,-2))continue
-  map.trees.push([x,z,7+Math.round(rnd()*10)])
+  if(!inWoods(x,z))plant(x,z,7+Math.round(rnd()*10))
 }
 
 map.roads.sort((a,b)=>a[0]-b[0])
