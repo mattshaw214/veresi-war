@@ -5,9 +5,9 @@ import {vehicleModel,shoeModel,debrisModel,updateTracks,steps,randomSequence} fr
 import {landscape} from './drive-land.js'
 
 const up=new T.Vector3(0,1,0)
-const scaleFor={tank:1,scout:.805,heavy:1.168,gun:1,heli:1}
+const scaleFor={tank:1,scout:.805,heavy:1.168,gun:1,heli:1,dragonbunny:1.12}
 const sqDist=(a,b)=>(a.x-b.x)**2+(a.z-b.z)**2
-const nearShot=(e,u,t)=>(e.type==='shot'||e.type==='mg')&&e.team===u.team&&sqDist(e,u)<(6+26*Math.max(0,t-e.at))**2
+const nearShot=(e,u,t)=>(e.type==='shot'||e.type==='mg'||e.type==='rocket')&&e.team===u.team&&sqDist(e,u)<(6+26*Math.max(0,t-e.at))**2
 
 function groundRotation(x,z,craters=null) {
   const normal=new T.Vector3(surfaceHeight(x-2,z,craters)-surfaceHeight(x+2,z,craters),4,surfaceHeight(x,z-2,craters)-surfaceHeight(x,z+2,craters))
@@ -147,11 +147,11 @@ class BattleEffects {
   exhaust(unit,actor,scale,time,detail) {
     const {x,z,yaw,speed=0}=unit, y=actor.position.y
     const groundY=height(x,z)
-    const air=!!TYPES[unit.kind]?.air
+    const air=!!(TYPES[unit.kind]?.air||TYPES[unit.kind]?.glider)
     if(air) {
       const flat=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),-Math.PI/2)
-      const shadowScale=Math.max(0.55,1-(unit.alt||18)/95)
-      this.smoke.add(x,groundY+.14,z,8.5*shadowScale,10.5*shadowScale,0x1d1a14,.42*shadowScale,flat)
+      const shadowScale=Math.max(0.55,1-(unit.alt||0)/85)
+      this.smoke.add(x,groundY+.14,z,7.2*shadowScale,8.8*shadowScale,0x1d1a14,.42*shadowScale,flat)
       const face=this.camera.quaternion
       if(unit.hp<unit.maxHp*.45)for(let k=0;k<7;k++){
         const t=(time*.65+k/7)%1
@@ -273,21 +273,51 @@ class BattleEffects {
   }
   rocketSalvo(effect,t,state) {
     const {x,z,tx,tz}=effect
-    const shooter=state.units.find(u=>u.team===effect.team&&TYPES[u.kind]?.air&&sqDist(u,effect)<1600)
-    const startY=height(x,z)+(shooter?.alt?shooter.alt+1.2:17)
+    const shooter=state.units.find(u=>u.team===effect.team&&(TYPES[u.kind]?.air||TYPES[u.kind]?.glider)&&sqDist(u,effect)<1600)
+    const isTwin=shooter?!!TYPES[shooter.kind]?.air:true
+    const startY=height(x,z)+(shooter?.alt?shooter.alt+(isTwin?1.2:3.2):isTwin?17:3.2)
     const start=new T.Vector3(x,startY,z),end=new T.Vector3(tx,height(tx,tz)+1.3,tz)
     const delta=end.clone().sub(start),dist=Math.max(1,delta.length()),dir=delta.clone().normalize()
     const side=new T.Vector3(-dir.z,0,dir.x)
     const face=this.camera.quaternion
     if(t<.42) {
       const head=Math.min((t+.03)*3.2,1),tail=Math.max(0,head-Math.min(.42,42/dist))
-      for(const s of [-2.0,2.0]) {
+      for(const s of (isTwin?[-2.0,2.0]:[-1.35])) {
         const s0=start.clone().addScaledVector(side,s)
         const pTail=s0.clone().lerp(end,tail),pHead=s0.clone().lerp(end,head)
-        this.streak(pTail,pHead,.18,0xff9933)
-        this.flash.add(pHead.x,pHead.y,pHead.z,2.9,2.9,0xffe484,1.1,face)
-        this.smoke.add(pTail.x,pTail.y,pTail.z,2.2+t*4,2.2+t*4,0xd8d2c4,.58*(1-t/.45),face)
+        this.streak(pTail,pHead,.2,0xff9933)
+        this.flash.add(pHead.x,pHead.y,pHead.z,3.1,3.1,0xffe484,1.15,face)
+        this.smoke.add(pTail.x,pTail.y,pTail.z,2.3+t*4,2.3+t*4,0xd8d2c4,.58*(1-t/.45),face)
       }
+    }
+  }
+  flameJet(effect,t,state) {
+    const {x,z,tx,tz}=effect
+    const shooter=state.units.find(u=>u.team===effect.team&&TYPES[u.kind]?.flameDamage&&sqDist(u,effect)<1200)
+    const startY=height(x,z)+(shooter?.alt||0)+3.65
+    const start=new T.Vector3(x,startY,z),end=new T.Vector3(tx,height(tx,tz)+1.6,tz)
+    const dir=end.clone().sub(start)
+    const dist=Math.max(12,Math.min(105,dir.length()))
+    dir.normalize()
+    const mouth=start.clone().addScaledVector(dir,2.1)
+    const side=new T.Vector3(-dir.z,0,dir.x)
+    const rnd=randomSequence(effect.id*37)
+    const face=this.camera.quaternion
+    const fade=clamp(1-t/0.42,0,1)
+    if(fade<=0)return
+    this.addLight(mouth.x+dir.x*10,mouth.y+1.2,mouth.z+dir.z*10,120*fade,this.camera.position)
+    for(let i=0;i<18;i++) {
+      const p=clamp((i/18+t*2.4)%1,0,1)
+      const reach=p*dist
+      const spread=(0.55+p*5.2)*(rnd()-0.5)*2
+      const rise=p*3.2+(rnd()-0.35)*p*3.4
+      const px=mouth.x+dir.x*reach+side.x*spread
+      const py=mouth.y+dir.y*reach+rise
+      const pz=mouth.z+dir.z*reach+side.z*spread
+      const sz=(1.8+p*6.2)*(0.75+rnd()*0.5)
+      const col=p<0.22?0xfff6b8:p<0.58?0xff941e:0xe83b12
+      this.flash.add(px,py,pz,sz,sz,col,(1.25-p*0.75)*fade,face)
+      if(p>0.48)this.smoke.add(px,py+1.2,pz,sz*1.1,sz*1.1,0x44352d,.42*(1-p)*fade,face)
     }
   }
   finish(state) {
@@ -296,6 +326,7 @@ class BattleEffects {
       if(e.type==='shot')this.shot(e,t)
       if(e.type==='mg')this.mgShot(e,t,state)
       if(e.type==='rocket')this.rocketSalvo(e,t,state)
+      if(e.type==='flame')this.flameJet(e,t,state)
       if(e.type==='hit'||e.type==='boom'||e.type==='collapse')this.explosion(e,t)
       if(e.type==='warning') {
         this.ring.visible=true
@@ -388,12 +419,23 @@ export class Drive {
         tailRotor.position.set(0.42,2.95,-7.32)
         body.add(tailRotor)
       }
+    }else if(u.kind==='dragonbunny') {
+      turret.position.set(0,3.65,0.65)
+      turret.add(barrel)
+      if(mainRotor) {
+        mainRotor.position.set(0.92,2.95,-0.35)
+        body.add(mainRotor)
+      }
+      if(tailRotor) {
+        tailRotor.position.set(-0.92,2.95,-0.35)
+        body.add(tailRotor)
+      }
     }else{
       turret.position.y=1.74
       turret.add(barrel)
     }
     let tracks
-    if(detail&&u.kind!=='gun'&&u.kind!=='heli') {
+    if(detail&&u.kind!=='gun'&&u.kind!=='heli'&&u.kind!=='dragonbunny') {
       tracks=new T.InstancedMesh(this.shoe,this.armor,steps*2)
       tracks.castShadow=tracks.receiveShadow=true
       tracks.frustumCulled=false
@@ -432,6 +474,30 @@ export class Drive {
       barrel.rotation.x=own?clamp(-pitch,-0.45,0.9):0.2
       if(mainRotor)mainRotor.rotation.y=state.time*24+u.id
       if(tailRotor)tailRotor.rotation.x=state.time*36
+      this.effects.exhaust(u,body,scale,state.time,detail)
+      return
+    }
+    if(u.kind==='dragonbunny') {
+      const alt=u.alt||0
+      const moving=Math.abs(u.speed||0)>1.5
+      const airborne=alt>1.2
+      // Joyful bunny hop when bounding on ground, gentle glide bob when flying!
+      const hop=airborne?Math.sin(state.time*4.5+u.id)*0.32:(moving?Math.abs(Math.sin(state.time*8.5+u.id))*1.35:0)
+      body.position.set(u.x,surfaceHeight(u.x,u.z,state.craters)+alt+hop,u.z)
+      body.quaternion.identity()
+      body.rotateY(u.yaw)
+      if(moving)body.rotateX(airborne?0.12:Math.sin(state.time*8.5+u.id)*0.11)
+      turret.rotation.y=u.turret-u.yaw
+      const shot=state.effects.find(e=>nearShot(e,u,state.time))
+      const recoil=shot?clamp(1-(state.time-shot.at)/.36,0,1):0
+      barrel.position.set(0,0,-0.45*recoil*recoil)
+      barrel.rotation.x=own?clamp(-pitch,-0.45,0.65):0
+      // Flapping dragon wings! Fast energetic beats when airborne, gentle flutter when hopping
+      const flapFreq=airborne?11.5:moving?7.5:2.2
+      const flapAmp=airborne?0.62:moving?0.34:0.12
+      const flap=Math.sin(state.time*flapFreq+u.id)*flapAmp+(airborne?0.12:-0.25)
+      if(mainRotor)mainRotor.rotation.z=flap
+      if(tailRotor)tailRotor.rotation.z=-flap
       this.effects.exhaust(u,body,scale,state.time,detail)
       return
     }
@@ -524,11 +590,12 @@ export class Drive {
     const u=state.units.find(v=>v.id===id)
     const myDrone=state.flying&&myTeam!=null?(state.drones||[]).find(d=>d.team===myTeam):null
     const isHeli=!myDrone&&u&&TYPES[u.kind]?.air
+    const isGlider=!myDrone&&u&&TYPES[u.kind]?.glider
     const focus=myDrone||u
     if(!focus)return []
     if(this.width===1||this.height===1)this.resize()
     const {camera}=this
-    const targetFov=myDrone?66:isHeli?(zoom?22:62):(zoom?16:55)
+    const targetFov=myDrone?66:(isHeli||isGlider)?(zoom?22:62):(zoom?16:55)
     if(camera.fov!==targetFov) {
       camera.fov=targetFov
       camera.updateProjectionMatrix()
@@ -556,12 +623,12 @@ export class Drive {
       const y=myDrone.y+2.2-Math.sin(pitch)*length
       camera.position.set(x,Math.max(surfaceHeight(x,z,state.craters)+1.5,y),z)
       camera.rotation.set(pitch+shakePitch,aimYaw+Math.PI+shakeYaw,Math.sin(state.time*53)*shake*.4,'YXZ')
-    }else if(isHeli){
-      const length=zoom?0:16.5
+    }else if(isHeli||isGlider){
+      const length=zoom?0:(isHeli?16.5:15.2)
       const x=u.x-Math.sin(aimYaw)*length*Math.cos(pitch)
       const z=u.z-Math.cos(aimYaw)*length*Math.cos(pitch)
-      const baseY=surfaceHeight(u.x,u.z,state.craters)+(u.alt||18)
-      const y=baseY+(zoom?1.2:4.6)-Math.sin(pitch)*length
+      const baseY=surfaceHeight(u.x,u.z,state.craters)+(u.alt||(isHeli?18:0))
+      const y=baseY+(zoom?3.8:(isHeli?4.6:6.4))-Math.sin(pitch)*length
       camera.position.set(x,Math.max(surfaceHeight(x,z,state.craters)+1.8,y),z)
       camera.rotation.set(pitch+shakePitch,aimYaw+Math.PI+shakeYaw,Math.sin(state.time*53)*shake*.35,'YXZ')
     }else{
@@ -589,7 +656,7 @@ export class Drive {
       if(distance>1600||(own&&zoom))continue
       this.updateActor(v,own,state,pitch,distance)
       active.add(v.id)
-      const losExtra=myDrone?Math.max(4,myDrone.y-height(myDrone.x,myDrone.z)):(isHeli?(u.alt||18):0)
+      const losExtra=myDrone?Math.max(4,myDrone.y-height(myDrone.x,myDrone.z)):(isHeli||isGlider?(u.alt||0):0)
       if(!own&&lineOfSight(focus,v,losExtra,null,v.alt||0))project(v,v.id,(v.alt||0)+3.8*(scaleFor[v.kind]||1),distance)
     }
     for(const aid of this.actors.keys())if(!active.has(aid))this.removeActor(aid)
@@ -611,11 +678,11 @@ export class Drive {
     const spec=TYPES[u.kind]
     if(!spec)return null
     const maxD=spec.range
-    const air=!!spec.air
+    const flyers=!!(spec.air||spec.glider)
     const fx=Math.sin(u.turret),fz=Math.cos(u.turret)
-    const y0=height(u.x,u.z)+(air?Math.max(2.5,(u.alt||18)-0.8):2.35)
-    const tanP=Math.tan(clamp(pitch??(air?-0.12:-0.04),air?-1.05:-0.45,air?0.55:0.28))
-    const grav=air?0.00004:0.00018
+    const y0=height(u.x,u.z)+(flyers?Math.max(2.6,(u.alt||0)+2.6):2.35)
+    const tanP=Math.tan(clamp(pitch??(spec.air?-0.12:-0.04),flyers?-1.05:-0.45,flyers?0.55:0.28))
+    const grav=spec.air?0.00004:spec.glider?0.00009:0.00018
     const ruined=state.ruined?.length?new Set(state.ruined):null
     let ix=u.x+fx*maxD,iz=u.z+fz*maxD,iy=surfaceHeight(ix,iz,state.craters),dist=maxD,hitKind='range'
     for(let d=10;d<=maxD;d+=5){

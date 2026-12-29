@@ -151,7 +151,7 @@ class Sound{
     const sc=clamp(scale||1,0.7,2.0)
     const airCut=clamp(1-distFrac*0.55,0.38,1)
 
-    if(kind==='shot'||kind==='boom'||kind==='hit'||kind==='collapse'||kind==='mg'||kind==='rocket'){
+    if(kind==='shot'||kind==='boom'||kind==='hit'||kind==='collapse'||kind==='mg'||kind==='rocket'||kind==='flame'){
       const noiseSrc=(buf,dur,at=t)=>{
         const s=ctx.createBufferSource()
         s.buffer=buf
@@ -176,6 +176,22 @@ class Sound{
         th.type='triangle';th.frequency.setValueAtTime(240,t);th.frequency.exponentialRampToValueAtTime(68,t+0.05)
         tg.gain.setValueAtTime(gain*0.42*boost,t);tg.gain.exponentialRampToValueAtTime(0.001,t+0.055)
         th.connect(tg).connect(dest);th.start(t);th.stop(t+0.06)
+      }else if(kind==='flame'){
+        // Roaring close-range Dragon Bunny fire breath whoosh + crackle
+        const roar=noiseSrc(this.pinkBuf,0.44)
+        const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.Q.value=0.95
+        bp.frequency.setValueAtTime(1450*airCut,t)
+        bp.frequency.exponentialRampToValueAtTime(420*airCut,t+0.42)
+        const fg=ctx.createGain()
+        fg.gain.setValueAtTime(0.001,t)
+        fg.gain.linearRampToValueAtTime(gain*0.92*boost,t+0.03)
+        fg.gain.exponentialRampToValueAtTime(0.001,t+0.44)
+        roar.connect(bp).connect(makeShaper()).connect(fg).connect(dest)
+
+        const crackle=noiseSrc(this.whiteBuf,0.34)
+        const hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=2200*airCut
+        const cg=ctx.createGain();cg.gain.setValueAtTime(gain*0.34*boost,t);cg.gain.exponentialRampToValueAtTime(0.001,t+0.34)
+        crackle.connect(hp).connect(cg).connect(dest)
       }else if(kind==='rocket'){
         // Twin missile pod ignition pop + rocket motor whoosh
         const whoosh=noiseSrc(this.pinkBuf,0.52)
@@ -484,6 +500,7 @@ let keys=new Set()
 let fireQueued=false
 let altFireQueued=false
 let mouseDownWorld=false
+let rightMouseWorld=false
 let lastInputAt=0
 let labelPool=[]
 let pointerLocked=false
@@ -519,6 +536,7 @@ function updateDriveHelp(){
   const flying=!!currState?.flying
   const u=drivenUnit()
   const isHeli=!observing&&!flying&&!!(u&&TYPES[u.kind]?.air)
+  const isGlider=!observing&&!flying&&!!(u&&TYPES[u.kind]?.glider)
   const lockHint=pointerLocked
     ?'Esc &nbsp; Unlock mouse'
     :'<b style="color:var(--gold)">Click screen to lock mouse</b>'
@@ -528,7 +546,9 @@ function updateDriveHelp(){
       ?`DRONE &nbsp;·&nbsp; WASD &nbsp; Fly/Strafe　·　Mouse &nbsp; Aim &amp; Dive　·　G / Tab &nbsp; Recall　·　${lockHint}`
       :isHeli
         ?`GUNSHIP &nbsp;·&nbsp; WASD &nbsp; Fly/Strafe　·　E/C &nbsp; Alt　·　Click/Space &nbsp; MG　·　Right-Click/Q &nbsp; Missiles　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
-        :`WASD &nbsp; Drive　·&nbsp; Mouse &nbsp; Aim　·　Click/Space &nbsp; Fire　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
+        :isGlider
+          ?`DRAGON BUNNY &nbsp;·&nbsp; WASD &nbsp; Run/Glide　·　E/C &nbsp; Flutter Fly　·　Click/Space &nbsp; Bazooka　·　Right-Click/Q &nbsp; Fire Breath　·　F &nbsp; Bomb　·　${lockHint}`
+          :`WASD &nbsp; Drive　·&nbsp; Mouse &nbsp; Aim　·　Click/Space &nbsp; Fire　·　F &nbsp; Bomb　·　G &nbsp; Drone　·　${lockHint}`
 }
 
 document.addEventListener('pointerlockchange',()=>{
@@ -658,7 +678,7 @@ function renderArmory(){
   const maxSpd=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].speed))
   const maxRng=Math.max(...VEHICLE_ORDER.map(k=>Math.max(TYPES[k].range,TYPES[k].altRange||0)))
   const maxSght=Math.max(...VEHICLE_ORDER.map(k=>TYPES[k].sight))
-  const dpsOf=t=>t.damage/t.reload+(t.altDamage?t.altDamage/t.altReload:0)
+  const dpsOf=t=>t.damage/t.reload+(t.altDamage?t.altDamage/t.altReload:0)+(t.flameDamage?t.flameDamage/t.flameReload*0.4:0)
   const maxDps=Math.max(...VEHICLE_ORDER.map(k=>dpsOf(TYPES[k])))
 
   const filtered=VEHICLE_ORDER.filter(k=>armoryCategory==='all'||TYPES[k].category===armoryCategory)
@@ -670,8 +690,8 @@ function renderArmory(){
     const checked=playerLoadout.includes(kind)
     const disabled=!checked&&atMax
     const dps=dpsOf(t)
-    const fpLabel=t.altDamage?`MG + ${t.altDamage} Rkt`:`${t.damage} / ${t.reload}s`
-    const spdLabel=t.speed?`${t.speed} m/s${t.air?' (Air)':''}`:'Fixed'
+    const fpLabel=t.flameDamage?`Bazooka + Fire`:t.altDamage?`MG + ${t.altDamage} Rkt`:`${t.damage} / ${t.reload}s`
+    const spdLabel=t.speed?`${t.speed} m/s${t.air?' (Air)':t.glider?' (Glide)':''}`:'Fixed'
     const rngVal=Math.max(t.range,t.altRange||0)
     const bar=(val,max)=>`<span class="stat-bar"><i style="width:${Math.round(clamp(val/max,0.06,1)*100)}%"></i></span>`
     return `<label class="unit-card${!supportsHas&&checked?' is-selected':''}">
@@ -1324,10 +1344,13 @@ function updateHUD(){
     if(u){
       const kmh=Math.round(Math.abs(u.speed)*3.6)
       const isHeli=!!TYPES[u.kind]?.air
-      const altTxt=isHeli?` · Alt ${Math.round(u.alt||18)}m`:''
+      const isGlider=!!TYPES[u.kind]?.glider
+      const altTxt=isHeli?` · Alt ${Math.round(u.alt||18)}m`:isGlider&&(u.alt||0)>0.8?` · Flutter ${Math.round(u.alt)}m`:''
       const weapTxt=isHeli
         ?`MG ${u.reload>0?`${u.reload.toFixed(1)}s`:'Ready'} · Missiles ${(u.altReload||0)>0?`${u.altReload.toFixed(1)}s`:'Ready'}`
-        :(u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready')
+        :isGlider
+          ?`Bazooka ${u.reload>0?`${u.reload.toFixed(1)}s`:'Ready'} · Fire Breath Ready`
+          :(u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready')
       $('driver').innerHTML=observing
         ?`${shield(u.team)}<div><h2>OBSERVER · ${BASES[u.team].name} ${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h${altTxt} · Read-only</small></div>`
         :flying&&myDrone
@@ -1348,7 +1371,9 @@ function updateHUD(){
           const retSmall=$('reticle').querySelector('small')
           retSmall.textContent=isHeli
             ?((u.altReload||0)>0?`MISSILES ${u.altReload.toFixed(1)}s`:'MG + MISSILES')
-            :(u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY'))
+            :isGlider
+              ?(u.reload>0?`BAZOOKA ${u.reload.toFixed(1)}s · FIRE`:'BAZOOKA + FIRE')
+              :(u.reload>0?`${u.reload.toFixed(1)}s`:(zoomScope?'SCOPE':'READY'))
           $('reticle').style.transform=zoomScope?'translate(-50%,-50%) scale(1.45)':'translate(-50%,-50%)'
         }
       }
@@ -1448,13 +1473,13 @@ function renderInfoModal(){
     <table class="info-table">
       <thead><tr><th>Unit</th><th class="num">Draw</th><th class="num">Total</th><th class="num">Time</th><th class="num">HP</th><th class="num">Speed</th><th class="num">Range</th><th class="num">Sight</th><th class="num">Weapons</th></tr></thead>
       <tbody>
-        ${VEHICLE_ORDER.map(k=>{const t=TYPES[k];const weap=t.altDamage?`${t.damage}/${t.reload}s + ${t.altDamage} Rkt`:`${t.damage} / ${t.reload}s`;return `<tr>
+        ${VEHICLE_ORDER.map(k=>{const t=TYPES[k];const weap=t.flameDamage?`${t.damage} Bzk + Fire`:t.altDamage?`${t.damage}/${t.reload}s + ${t.altDamage} Rkt`:`${t.damage} / ${t.reload}s`;return `<tr>
           <td><strong>${t.name}</strong>${activeDeck.has(k)?' <span class="pill good">Deck</span>':''}</td>
           <td class="num">-${t.drain}/s</td>
           <td class="num">${t.cost}</td>
           <td class="num">${t.seconds}s</td>
           <td class="num">${t.hp}</td>
-          <td class="num">${t.speed?`${t.speed} m/s${t.air?' (Air)':''}`:'Fixed'}</td>
+          <td class="num">${t.speed?`${t.speed} m/s${t.air?' (Air)':t.glider?' (Glide)':''}`:'Fixed'}</td>
           <td class="num">${Math.max(t.range,t.altRange||0)}m</td>
           <td class="num">${t.sight}m</td>
           <td class="num">${weap}</td>
@@ -1585,12 +1610,13 @@ function sendDriveInput(force=false){
     return
   }
   const u=drivenUnit()
-  const isHeli=!!(u&&TYPES[u.kind]?.air)
+  const isFlyer=!!(u&&(TYPES[u.kind]?.air||TYPES[u.kind]?.glider))
+  const hasAlt=!!(u&&(TYPES[u.kind]?.altDamage||TYPES[u.kind]?.flameDamage))
   const turn=(keys.has('KeyA')||keys.has('ArrowLeft')?1:0)-(keys.has('KeyD')||keys.has('ArrowRight')?1:0)
-  const strafe=isHeli?(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0):0
-  const climb=isHeli?(keys.has('KeyE')?1:0)-(keys.has('KeyC')?1:0):0
+  const strafe=isFlyer?(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0):0
+  const climb=isFlyer?(keys.has('KeyE')?1:0)-(keys.has('KeyC')?1:0):0
   const fire=fireQueued||mouseDownWorld||keys.has('Space')
-  const altFire=isHeli&&(altFireQueued||keys.has('KeyQ'))
+  const altFire=hasAlt&&(altFireQueued||rightMouseWorld||keys.has('KeyQ'))
   fireQueued=false
   altFireQueued=false
   send({type:'input',aim:aimYaw,pitch,turn,throttle,strafe,climb,fire,altFire})
@@ -2212,7 +2238,8 @@ window.addEventListener('pointerdown',e=>{
     }
   }else if(e.button===2&&!currState.flying){
     const u=drivenUnit()
-    if(!observing&&u&&TYPES[u.kind]?.altDamage){
+    if(!observing&&u&&(TYPES[u.kind]?.altDamage||TYPES[u.kind]?.flameDamage)){
+      rightMouseWorld=true
       altFireQueued=true
       sendDriveInput(true)
     }else{
@@ -2227,14 +2254,15 @@ worldCanvas.addEventListener('click',()=>{
 })
 window.addEventListener('pointerup',e=>{
   if(e.button===0)mouseDownWorld=false
+  if(e.button===2)rightMouseWorld=false
 })
 window.addEventListener('mousemove',e=>{
   if(!currState||(currState.driving==null&&spectateId==null))return
   const sens=zoomScope?0.0011:0.0024
   const u=drivenUnit()
-  const isHeli=!currState.flying&&!!(u&&TYPES[u.kind]?.air)
-  const pMin=currState.flying?DRONE.pitchMin:isHeli?-1.05:-0.48
-  const pMax=currState.flying?DRONE.pitchMax:isHeli?0.55:0.28
+  const isFlyer=!currState.flying&&!!(u&&(TYPES[u.kind]?.air||TYPES[u.kind]?.glider))
+  const pMin=currState.flying?DRONE.pitchMin:isFlyer?-1.05:-0.48
+  const pMax=currState.flying?DRONE.pitchMax:isFlyer?0.55:0.28
   if(document.pointerLockElement){
     // Ignore occasional OS cursor-warp spikes right after lock/unlock
     if(Math.abs(e.movementX)<300&&Math.abs(e.movementY)<300){
@@ -2321,7 +2349,7 @@ window.addEventListener('keydown',e=>{
       }
       if(e.code==='KeyQ'&&!currState.flying){
         const u=drivenUnit()
-        if(u&&TYPES[u.kind]?.altDamage){
+        if(u&&(TYPES[u.kind]?.altDamage||TYPES[u.kind]?.flameDamage)){
           e.preventDefault()
           sfx.unlock()
           altFireQueued=true
@@ -2401,6 +2429,7 @@ window.addEventListener('keyup',e=>{
 window.addEventListener('blur',()=>{
   keys.clear()
   mouseDownWorld=false
+  rightMouseWorld=false
   spaceHeld=false
   if(zoomScope){zoomScope=false;updateHUD()}
 })

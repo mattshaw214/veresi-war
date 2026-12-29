@@ -561,6 +561,26 @@ export class MapView{
         ctx.arc(e.x,e.z,(e.type==='mg'?3.2:5)/this.zoom,0,Math.PI*2)
         ctx.fill()
         ctx.restore()
+      }else if(e.type==='flame'){
+        const k=clamp(1-age/0.4,0,1)
+        if(k<=0)continue
+        ctx.save()
+        const ang=Math.atan2(e.tz-e.z,e.tx-e.x)
+        const len=Math.hypot(e.tx-e.x,e.tz-e.z)
+        ctx.translate(e.x,e.z)
+        ctx.rotate(ang)
+        const grad=ctx.createLinearGradient(0,0,len,0)
+        grad.addColorStop(0,`rgba(255,244,160,${k*0.9})`)
+        grad.addColorStop(0.5,`rgba(255,140,32,${k*0.75})`)
+        grad.addColorStop(1,`rgba(220,42,16,0)`)
+        ctx.fillStyle=grad
+        ctx.beginPath()
+        ctx.moveTo(0,0)
+        ctx.lineTo(len,-len*0.32)
+        ctx.lineTo(len,len*0.32)
+        ctx.closePath()
+        ctx.fill()
+        ctx.restore()
       }else if(e.type==='hit'){
         const k=clamp(1-age/0.7,0,1)
         if(k<=0)continue
@@ -784,7 +804,53 @@ export class MapView{
       ctx.fill()
 
       // Hull
-      if(u.kind==='heli'){
+      if(u.kind==='dragonbunny'){
+        // Airborne shadow when fluttering/gliding
+        if((u.alt||0)>1){
+          ctx.save()
+          ctx.translate(5,6)
+          ctx.fillStyle='rgba(12,18,15,0.3)'
+          ctx.beginPath()
+          ctx.arc(0,0,sz*0.85,0,Math.PI*2)
+          ctx.fill()
+          ctx.restore()
+        }
+        ctx.save()
+        ctx.rotate(-u.yaw)
+        // Dragon wings
+        ctx.fillStyle=fill
+        ctx.strokeStyle='#131c18'
+        ctx.lineWidth=1.5
+        ctx.beginPath()
+        ctx.moveTo(0,-sz*0.1);ctx.lineTo(-sz*1.35,-sz*0.55);ctx.lineTo(-sz*0.85,-sz*1.05);ctx.closePath()
+        ctx.moveTo(0,-sz*0.1);ctx.lineTo(sz*1.35,-sz*0.55);ctx.lineTo(sz*0.85,-sz*1.05);ctx.closePath()
+        ctx.fill();ctx.stroke()
+        // Curled dragon tail
+        ctx.strokeStyle='#f0923c'
+        ctx.lineWidth=3.2
+        ctx.lineCap='round'
+        ctx.beginPath()
+        ctx.moveTo(0,-sz*0.5);ctx.quadraticCurveTo(sz*0.5,-sz*1.1,-sz*0.2,-sz*1.55)
+        ctx.stroke()
+        // Fluffy cream bunny body & head
+        ctx.fillStyle='#f6efd9'
+        ctx.strokeStyle='#131c18'
+        ctx.lineWidth=1.6
+        ctx.beginPath()
+        ctx.arc(0,sz*0.1,sz*0.72,0,Math.PI*2)
+        ctx.fill();ctx.stroke()
+        // Two long bunny ears pointing forward/out
+        ctx.beginPath()
+        ctx.ellipse(-sz*0.42,sz*0.95,sz*0.22,sz*0.52,-0.25,0,Math.PI*2)
+        ctx.ellipse(sz*0.46,sz*0.9,sz*0.22,sz*0.52,0.38,0,Math.PI*2)
+        ctx.fill();ctx.stroke()
+        // Team collar accent
+        ctx.beginPath()
+        ctx.arc(0,sz*0.2,sz*0.3,0,Math.PI*2)
+        ctx.fillStyle=fill
+        ctx.fill()
+        ctx.restore()
+      }else if(u.kind==='heli'){
         // Airborne shadow offset below the gunship
         ctx.save()
         ctx.translate(6,8)
@@ -883,8 +949,8 @@ export class MapView{
         ctx.restore()
       }
 
-      // Turret & barrel (skip tank turret draw for airborne helicopter)
-      if(u.kind!=='heli'){
+      // Turret & barrel (skip tank turret draw for airborne helicopter & dragon bunny)
+      if(u.kind!=='heli'&&u.kind!=='dragonbunny'){
       ctx.save()
       ctx.rotate(-u.turret)
       const barrelLen=sz*(u.kind==='heavy'?1.35:u.kind==='scout'?0.95:1.15)

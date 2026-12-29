@@ -569,8 +569,113 @@ function heliModel(color,detail) {
   return [body.geometry(),head.geometry(),barrelParts.geometry(),mainRotor.geometry(),tailRotor.geometry()]
 }
 
+function dragonBunnyModel(color,detail) {
+  const team=pigment(color,1.45)
+  const fur=0xf5eedb
+  const furShade=0xdccfb2
+  const innerEar=0xf3a3ac
+  const dragonScale=pigment(0x4b9468).lerp(pigment(color),.35)
+  const spikeCol=0xf0923c
+  const wingMem=pigment(0xd9623b).lerp(pigment(color),.3)
+  const bazookaCol=0x4f5c3e
+  const body=new Model(), head=new Model(), bazooka=new Model(), leftWing=new Model(), rightWing=new Model()
+
+  // 1. Sturdy bunny hind feet & legs
+  for(const s of [-1,1]) {
+    body.box(fur,s*1.12,0.34,0.45,0.88,0.58,1.85)
+    body.box(innerEar,s*1.12,0.22,1.38,0.68,0.28,0.26)
+    body.cyl(furShade,s*1.05,1.05,-0.15,0.68,1.25,10)
+    // Cute front paws reaching forward
+    body.box(fur,s*0.98,2.15,1.28,0.52,0.48,1.15)
+    if(detail) body.box(innerEar,s*0.98,2.08,1.86,0.36,0.26,0.14)
+  }
+
+  // 2. Plump bunny-dragon torso (fluffy cream belly + team dragon scale back)
+  body.loft(fur,ring(0.75,2.2,2.5,.55,0.1),ring(1.85,2.75,2.95,.65,0.25))
+  body.loft(fur,ring(1.85,2.75,2.95,.65,0.25),ring(3.25,2.15,2.35,.55,0.45))
+  // Team-colored scarf/collar + scaly back plates
+  body.cyl(team,0,3.22,0.52,1.12,0.34,12)
+  body.box(dragonScale,0,2.15,-0.92,1.65,1.85,0.85)
+
+  // 3. Long S-curved scaly dragon tail + dorsal spikes (matching drawing!)
+  const tailSegs=[
+    [0,1.25,-1.55,0.72],[0.38,1.05,-2.45,0.6],[0.95,1.15,-3.35,0.48],
+    [0.65,1.55,-4.25,0.38],[-0.15,1.95,-4.95,0.28],[-0.65,2.25,-5.55,0.18]
+  ]
+  for(let i=0;i<tailSegs.length;i++) {
+    const [tx,ty,tz,r]=tailSegs[i]
+    body.cyl(i%2?dragonScale:team,tx,ty,tz,r,0.95,9,'z')
+    // Dorsal dragon spikes down the spine & tail
+    body.box(spikeCol,tx,ty+r+0.26,tz,0.2,0.62,0.36,-0.32,0,0)
+  }
+  // Upper-back spikes along neck/shoulders
+  for(let i=0;i<4;i++) {
+    body.box(spikeCol,0,2.0+i*0.42,-1.18+i*0.22,0.22,0.52,0.34,-0.55,0,0)
+  }
+
+  // 4. Adorable oversized bunny head (mounted on neck pivot, swivels with aim!)
+  head.loft(fur,ring(-0.55,1.75,1.75,.48,0),ring(0.18,2.35,2.35,.62,0.08))
+  head.loft(fur,ring(0.18,2.35,2.35,.62,0.08),ring(0.95,1.82,1.85,.5,0.02))
+  // Cute snout, pink bunny nose & cheeks
+  head.box(fur,0,-0.08,1.22,1.08,0.66,0.58)
+  head.box(innerEar,0,0.05,1.54,0.36,0.24,0.16)
+  // Fiery mouth opening underneath nose
+  head.box(0x8e2418,0,-0.28,1.42,0.62,0.22,0.22)
+  // Huge glossy cartoon eyes + bright white sparkles ("nagyon cuki!!")
+  for(const s of [-1,1]) {
+    head.cyl(0x171a20,s*0.56,0.34,1.12,0.34,0.2,12,'z')
+    head.cyl(0xffffff,s*0.56+s*0.09,0.44,1.22,0.11,0.08,8,'z')
+    head.cyl(0xffffff,s*0.56-s*0.08,0.24,1.22,0.06,0.06,6,'z')
+    head.box(innerEar,s*0.86,0.02,1.04,0.28,0.16,0.14)
+    // Whiskers
+    for(const wy of [-0.06,0.08]) {
+      head.rod(dark,[s*0.55,wy,1.35],[s*1.55,wy+0.08,1.32],.028,5)
+    }
+  }
+  // Spiky dragon tuft on forehead
+  head.box(spikeCol,0,1.05,0.35,0.26,0.48,0.42,0.25,0,0)
+
+  // Two HUGE bunny ears: right ear tall & perky, left ear adorably flopped at tip!
+  // Right ear (-X in facing +Z? Remember +X is left when facing +Z!)
+  head.box(fur,-0.56,1.88,-0.05,0.48,1.85,0.36,-0.12,0,0.16)
+  head.box(innerEar,-0.56,1.86,0.11,0.26,1.45,0.12,-0.12,0,0.16)
+  // Left ear (+X) — rises then flops playfully outward like the sketch
+  head.box(fur,0.58,1.58,-0.05,0.48,1.18,0.36,-0.08,0,-0.22)
+  head.box(innerEar,0.58,1.56,0.11,0.26,0.92,0.12,-0.08,0,-0.22)
+  head.box(fur,0.96,2.12,0.22,0.46,0.92,0.34,0.65,0,-0.78)
+  head.box(innerEar,0.98,2.04,0.34,0.24,0.66,0.12,0.65,0,-0.78)
+
+  // 5. Shoulder Bazooka ("van neki egy bazooka" — mounted on right side, moves with head aim!)
+  const bx=-1.42, by=-0.55
+  bazooka.cyl(bazookaCol,bx,by,0.45,0.24,3.25,12,'z')
+  bazooka.cyl(dark,bx,by,-1.25,0.33,0.48,12,'z')
+  bazooka.cyl(metal,bx,by,2.08,0.27,0.18,12,'z')
+  bazooka.cyl(0xd9482e,bx,by,2.24,0.19,0.42,10,'z')
+  bazooka.box(dark,bx,by-0.34,0.65,0.14,0.42,0.22)
+  bazooka.box(metal,bx,by+0.34,1.55,0.08,0.28,0.14)
+
+  // 6. Articulated Dragon Wings (pivoted at shoulder blades for smooth flapping!)
+  const buildWing=(m,sign)=>{
+    m.rod(dragonScale,[0,0,0],[sign*1.75,0.85,-0.55],.11,7)
+    m.rod(dragonScale,[sign*1.75,0.85,-0.55],[sign*3.15,0.25,-1.25],.085,6)
+    m.rod(dragonScale,[sign*1.75,0.85,-0.55],[sign*2.45,-0.65,-1.05],.07,6)
+    m.tri(wingMem,[0,0,0],[sign*1.75,0.85,-0.55],[sign*2.45,-0.65,-1.05])
+    m.tri(wingMem,[0,0,0],[sign*2.45,-0.65,-1.05],[0,-0.9,-0.25])
+    m.tri(wingMem,[sign*1.75,0.85,-0.55],[sign*3.15,0.25,-1.25],[sign*2.45,-0.65,-1.05])
+    // Double-sided membrane
+    m.tri(wingMem,[sign*2.45,-0.65,-1.05],[sign*1.75,0.85,-0.55],[0,0,0])
+    m.tri(wingMem,[0,-0.9,-0.25],[sign*2.45,-0.65,-1.05],[0,0,0])
+    m.tri(wingMem,[sign*2.45,-0.65,-1.05],[sign*3.15,0.25,-1.25],[sign*1.75,0.85,-0.55])
+  }
+  buildWing(leftWing,1)
+  buildWing(rightWing,-1)
+
+  return [body.geometry(),head.geometry(),bazooka.geometry(),leftWing.geometry(),rightWing.geometry()]
+}
+
 export function vehicleModel(kind,color,detail) {
   if(kind==='heli') return heliModel(color,detail)
+  if(kind==='dragonbunny') return dragonBunnyModel(color,detail)
   const team=pigment(color,1.4), armor=pigment(0x7d8268).lerp(pigment(color),.315)
   const body=new Model(), head=new Model(), barrelParts=new Model()
   const heavy=kind==='heavy'||kind==='gun'

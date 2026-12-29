@@ -12,17 +12,19 @@ export function spotting(u){
 const inRange=(a,b,r)=>(a.x-b.x)**2+(a.z-b.z)**2<=r*r
 const mobile=u=>!TYPES[u.kind]?.fixed
 const isAir=u=>!!TYPES[u.kind]?.air
+const canFly=u=>!!(TYPES[u.kind]?.air||TYPES[u.kind]?.glider)
 const roadBoost=[1,1.07,1.13,1.2]
 const round=n=>Math.round(n*100)/100
 const cooldownFor=u=>TYPES[u.kind].reload
 
 function startingRoster(loadout){
   const has=k=>loadout.includes(k)
-  const ground=loadout.filter(k=>!TYPES[k].fixed&&!TYPES[k].air)
-  const primary=has('tank')?'tank':ground[0]||'tank'
+  const ground=loadout.filter(k=>!TYPES[k].fixed&&!TYPES[k].air&&!TYPES[k].glider)
+  const primary=has('tank')?'tank':ground[0]||loadout.find(k=>!TYPES[k].fixed&&!TYPES[k].air)||'tank'
   const recon=has('scout')?'scout':primary
-  const air=loadout.find(k=>TYPES[k].air)
-  if(air)return [primary,primary,recon,air]
+  const specials=loadout.filter(k=>TYPES[k].air||TYPES[k].glider).slice(0,2)
+  if(specials.length===2)return [primary,recon,specials[0],specials[1]]
+  if(specials.length===1)return [primary,primary,recon,specials[0]]
   return [primary,primary,recon,primary]
 }
 
@@ -201,10 +203,10 @@ export class Game{
   traceManualShot(u,pitch,maxRange=null){
     const spec=TYPES[u.kind],maxD=maxRange||spec.range
     const fx=Math.sin(u.turret),fz=Math.cos(u.turret)
-    const air=!!spec.air
-    const y0=height(u.x,u.z)+(air?Math.max(2.5,(u.alt||18)-0.8):2.35)
-    const tanP=Math.tan(clamp(pitch??(air?-0.12:-0.04),air?-1.05:-0.45,air?0.55:0.28))
-    const grav=air?0.00004:0.00018
+    const flyers=!!(spec.air||spec.glider)
+    const y0=height(u.x,u.z)+(flyers?Math.max(2.6,(u.alt||0)+2.6):2.35)
+    const tanP=Math.tan(clamp(pitch??(spec.air?-0.12:-0.04),flyers?-1.05:-0.45,flyers?0.55:0.28))
+    const grav=spec.air?0.00004:spec.glider?0.00009:0.00018
     const step=4
     for(let d=10;d<=maxD;d+=step){
       const x=u.x+fx*d,z=u.z+fz*d
@@ -275,7 +277,7 @@ export class Game{
         const r=group.length===1?0:Math.min(96,27*Math.sqrt(group.length))
         const a=i*Math.PI*2/group.length
         const goal={x:clamp(m.x+r*Math.sin(a),8,SIZE-8),z:clamp(m.z+r*Math.cos(a),8,SIZE-8)}
-        const path=isAir(u)?[{x:round(goal.x),z:round(goal.z)}]:pathTo(u,goal)
+        const path=canFly(u)?[{x:round(goal.x),z:round(goal.z)}]:pathTo(u,goal)
         if(!path.length)continue
         u.focus=target?.id??null;u.goal=path.at(-1);u.path=path;moved=true
       }
@@ -291,8 +293,8 @@ export class Game{
     if(m.type==='input'){
       if(side.bot||side.driving==null||side.drone||![m.aim,m.turn,m.throttle].every(Number.isFinite))return false
       const driven=ours.find(u=>u.id===side.driving)
-      const air=driven&&isAir(driven)
-      const pitch=Number.isFinite(m.pitch)?clamp(m.pitch,air?-1.05:-0.55,air?0.55:0.35):-0.04
+      const flyer=driven&&canFly(driven)
+      const pitch=Number.isFinite(m.pitch)?clamp(m.pitch,flyer?-1.05:-0.55,flyer?0.55:0.35):-0.04
       const strafe=Number.isFinite(m.strafe)?clamp(m.strafe,-1,1):0
       const climb=Number.isFinite(m.climb)?clamp(m.climb,-1,1):0
       side.input={
@@ -411,12 +413,38 @@ export class Game{
           const u=this.spawn(team,job.kind,p.x+Math.sin(a)*radius,p.z+Math.cos(a)*radius)
           const rally=side.rallies[ptIdx]
           if(rally){
-            const path=isAir(u)?[{x:rally.x,z:rally.z}]:pathTo(u,rally)
+            const path=canFly(u)?[{x:rally.x,z:rally.z}]:pathTo(u,rally)
             if(path.length){u.goal=path.at(-1);u.path=path}
           }
         }
       }
       this.refreshEconomy(side)
+    }
+  }
+  fireFlame(u,enemy=null){
+    const spec=TYPES[u.kind]
+    if(!spec.flameDamage)return
+    const range=spec.flameRange||105
+    const aim=enemy?bearing(u,enemy):u.turret
+    const tx=clamp(u.x+Math.sin(aim)*Math.min(range,enemy?distance(u,enemy)+12:range),4,SIZE-4)
+    const tz=clamp(u.z+Math.cos(aim)*Math.min(range,enemy?distance(u,enemy)+12:range),4,SIZE-4)
+    u.altReload=spec.flameReload||0.35
+    this.addEffect('flame',u.team,u.x,u.z,tx,tz)
+    // Scorch all enemies in the close-range fire breath cone
+    for(const v of this.units){
+      if(!this.isEnemy(u.team,v.team)||v.hp<=0)continue
+      const d=distance(u,v)
+      if(d>range)continue
+      if(Math.abs(delta(bearing(u,v)-aim))>0.44)continue
+      v.hp-=spec.flameDamage
+    }
+    // Burn buildings caught in the fire jet
+    const mx=u.x+Math.sin(aim)*(range*0.52),mz=u.z+Math.cos(aim)*(range*0.52)
+    for(const idx of housesNear(mx,mz,range*0.55,this.ruined)){
+      const [hx,hz]=terrain.houses[idx]
+      if(distance(u,{x:hx,z:hz})<=range&&Math.abs(delta(bearing(u,{x:hx,z:hz})-aim))<=0.48){
+        this.damageHouse(idx,spec.flameDamage*0.9,u.team)
+      }
     }
   }
   fireMissile(u,enemy,impact=null){
@@ -441,6 +469,19 @@ export class Game{
     const x=enemy?.x??impact?.x??clamp(u.x+Math.sin(u.turret)*dist,0,SIZE)
     const z=enemy?.z??impact?.z??clamp(u.z+Math.cos(u.turret)*dist,0,SIZE)
     const air=!!spec.air
+    if(spec.splash){
+      // Bazooka explosive rocket round (Dragon Bunny)
+      u.reload=spec.reload
+      this.addEffect('rocket',u.team,u.x,u.z,x,z,1.0)
+      this.addEffect('boom',u.team,x,z,x,z,1.15)
+      this.blastArea(u.team,x,z,spec.splash,36,6.2,1.15)
+      for(const v of this.units){
+        if(!this.isEnemy(u.team,v.team)||v.hp<=0||!inRange(v,{x,z},spec.splash))continue
+        const frac=clamp(distance(v,{x,z})/spec.splash,0,1)
+        v.hp-=Math.round(spec.damage*(1-frac*0.5))
+      }
+      return
+    }
     this.addEffect(air?'mg':'shot',u.team,u.x,u.z,x,z)
     u.reload=spec.reload
     if(air){
@@ -483,15 +524,22 @@ export class Game{
     }
   }
   steer(u,dt){
-    const side=this.sides[u.team],t=TYPES[u.kind],air=!!t.air
+    const side=this.sides[u.team],t=TYPES[u.kind],air=!!t.air,glider=!!t.glider,flyer=air||glider
     u.reload=Math.max(0,u.reload-dt)
     u.altReload=Math.max(0,(u.altReload||0)-dt)
     if(side.driving===u.id){
       const input=side.input
       u.target=null
-      if(!input||this.time-input.at>.45){u.speed=0;return}
-      if(air){
-        u.yaw=delta(u.yaw+clamp(delta(input.aim-u.yaw),-dt*3.2,dt*3.2))
+      if(!input||this.time-input.at>.45){
+        u.speed=0
+        if(glider){
+          const minClear=walkable(u.x,u.z,this.ruined)?0:12
+          u.alt=Math.max(minClear,(u.alt||0)-5*dt)
+        }
+        return
+      }
+      if(flyer){
+        u.yaw=delta(u.yaw+clamp(delta(input.aim-u.yaw),-dt*(glider?4.5:3.2),dt*(glider?4.5:3.2)))
         u.turret=input.aim
         let th=input.throttle,st=input.strafe||0
         const mag=Math.hypot(th,st)
@@ -501,8 +549,16 @@ export class Game{
         u.x=clamp(u.x+(fx*th+rx*st)*t.speed*dt,8,SIZE-8)
         u.z=clamp(u.z+(fz*th+rz*st)*t.speed*dt,8,SIZE-8)
         u.speed=Math.hypot(th,st)*t.speed*(th<0?-1:1)
-        const dAlt=((input.climb||0)*18+th*Math.sin(input.pitch)*14)*dt
-        u.alt=clamp((u.alt||t.cruiseAlt)+dAlt,t.minAlt,t.maxAlt)
+        if(glider){
+          // Can flutter-fly up to 26m with E (or gentle upward pitch), and softly glides back down
+          const minClear=walkable(u.x,u.z,this.ruined)?t.minAlt:12
+          const climbCmd=input.climb||0
+          const lift=climbCmd>0?18*climbCmd:climbCmd<0?18*climbCmd:(th>0&&input.pitch>0.12?th*Math.sin(input.pitch)*14:-3.8)
+          u.alt=clamp((u.alt||0)+lift*dt,minClear,t.maxAlt)
+        }else{
+          const dAlt=((input.climb||0)*18+th*Math.sin(input.pitch)*14)*dt
+          u.alt=clamp((u.alt||t.cruiseAlt)+dAlt,t.minAlt,t.maxAlt)
+        }
         if(Math.abs(th)>0||Math.abs(st)>0){u.path=[];u.focus=null;u.goal=null}
         const findAimEnemy=(maxR,impact)=>{
           let best=null,score=Infinity
@@ -521,7 +577,10 @@ export class Game{
           const best=findAimEnemy(t.range,impact)
           this.fire(u,best,best?null:impact)
         }
-        if(input.altFire&&t.altDamage&&!u.altReload){
+        if(t.flameDamage&&!u.altReload){
+          const closeFoe=this.units.find(v=>this.isEnemy(u.team,v.team)&&v.hp>0&&inRange(u,v,75)&&Math.abs(delta(bearing(u,v)-u.turret))<=0.48)
+          if(input.altFire||(input.fire&&closeFoe))this.fireFlame(u,input.altFire?null:closeFoe)
+        }else if(input.altFire&&t.altDamage&&!u.altReload){
           const impact=this.traceManualShot(u,input.pitch,t.altRange)
           const best=findAimEnemy(t.altRange,impact)
           this.fireMissile(u,best,best?null:impact)
@@ -555,8 +614,12 @@ export class Game{
       return
     }
     if(air)u.alt=clamp((u.alt||t.cruiseAlt)+(t.cruiseAlt-(u.alt||t.cruiseAlt))*Math.min(1,dt*2.5),t.minAlt,t.maxAlt)
+    else if(glider){
+      const clearH=walkable(u.x,u.z,this.ruined)?(u.path.length?3.2:0):13
+      u.alt=clamp((u.alt||0)+(clearH-(u.alt||0))*Math.min(1,dt*4.5),0,t.maxAlt)
+    }
     let enemy=null,near=Infinity
-    const maxWeaponRange=Math.max(t.range,t.altRange||0)
+    const maxWeaponRange=Math.max(t.range,t.altRange||0,t.flameRange||0)
     for(const v of this.units){
       if(!this.isEnemy(u.team,v.team)||v.hp<=0||!inRange(u,v,maxWeaponRange))continue
       const d=distance(u,v)
@@ -569,8 +632,8 @@ export class Game{
     if(mobile(u)&&u.path.length&&(!enemy||u.focus!==enemy.id)){
       const p=u.path[0],d=distance(u,p)
       const a=bearing(u,p)
-      u.yaw=delta(u.yaw+clamp(delta(a-u.yaw),-dt*(air?3:2),dt*(air?3:2)))
-      u.speed=air?t.speed:(Math.abs(delta(a-u.yaw))<.32?t.speed*roadBoost[roadAt(u.x,u.z)]:0)
+      u.yaw=delta(u.yaw+clamp(delta(a-u.yaw),-dt*(flyer?4:2),dt*(flyer?4:2)))
+      u.speed=flyer?t.speed:(Math.abs(delta(a-u.yaw))<.32?t.speed*roadBoost[roadAt(u.x,u.z)]:0)
       const travel=Math.min(d,u.speed*dt)
       if(travel>=d){
         u.x=p.x;u.z=p.z;u.path.shift()
@@ -580,9 +643,10 @@ export class Game{
       }
     }else u.speed=0
     const aim=enemy?bearing(u,enemy):u.yaw
-    u.turret=delta(u.turret+clamp(delta(aim-u.turret),-dt*(air?4.5:2.4),dt*(air?4.5:2.4)))
-    if(enemy&&Math.abs(delta(aim-u.turret))<.09){
+    u.turret=delta(u.turret+clamp(delta(aim-u.turret),-dt*(flyer?5:2.4),dt*(flyer?5:2.4)))
+    if(enemy&&Math.abs(delta(aim-u.turret))<.12){
       const d=distance(u,enemy)
+      if(t.flameDamage&&u.altReload===0&&d<=t.flameRange)this.fireFlame(u,enemy)
       if(t.altDamage&&u.altReload===0&&d<=t.altRange)this.fireMissile(u,enemy)
       if(u.reload===0&&d<=t.range)this.fire(u,enemy)
     }
@@ -595,7 +659,7 @@ export class Game{
   }
   capture(dt){
     for(const [i,p] of this.points.entries()){
-      const present=this.units.filter(u=>mobile(u)&&!isAir(u)&&inRange(p,u,CAP_RADIUS))
+      const present=this.units.filter(u=>mobile(u)&&!isAir(u)&&(u.alt||0)<=6&&inRange(p,u,CAP_RADIUS))
       const groupsHere=new Set(present.map(u=>this.groups[u.team]))
       if(groupsHere.size===1){
         const [grp]=groupsHere
@@ -904,7 +968,7 @@ export class Game{
         }
       }
     }
-    this.effects=this.effects.filter(e=>e.type==='warning'||this.time-e.at<(e.type==='mg'?.28:e.type==='shot'?.5:e.type==='rocket'?.65:e.type==='collapse'?2.4:1.6))
+    this.effects=this.effects.filter(e=>e.type==='warning'||this.time-e.at<(e.type==='mg'?.28:e.type==='flame'?.42:e.type==='shot'?.5:e.type==='rocket'?.65:e.type==='collapse'?2.4:1.6))
     for(const u of this.units)if(u.hp>0)this.steer(u,dt)
     this.stepDrones(dt)
     this.stepPickups()
@@ -967,7 +1031,7 @@ export class Game{
         id:u.id,x:round(u.x),z:round(u.z),team:u.team,kind:u.kind,yaw:u.yaw,turret:u.turret,
         hp:u.hp,maxHp:u.maxHp,reload:round(u.reload),speed:round(u.speed),sight:Math.round(spotting(u)),
         ...(u.alt?{alt:round(u.alt)}:{}),
-        ...(TYPES[u.kind].altDamage?{altReload:round(u.altReload||0)}:{}),
+        ...(TYPES[u.kind].altDamage||TYPES[u.kind].flameDamage?{altReload:round(u.altReload||0)}:{}),
         ...(u.team===team?{goal:u.goal,target:u.target,path:u.path.length?u.path.slice(0,18).map(p=>[Math.round(p.x),Math.round(p.z)]):undefined}:{})
       }))}
   }

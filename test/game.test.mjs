@@ -449,3 +449,43 @@ test('custom army loadouts restrict production and Vietnam Gunship flies over wa
   assert.ok(g.effects.some(e=>e.type==='rocket'&&e.team===0),'emits twin missile pod rocket effect')
   assert.ok(heli.altReload>0,'twin missile pod enters cooldown after salvo')
 })
+
+test('Dragon Bunny has low HP, high speed, limited flutter flight, bazooka, and close-range fire breath',()=>{
+  const g=new Game([],13,[0,1,2],[['tank','scout','heli','dragonbunny'],null,null])
+  const db=own(g,0).find(u=>u.kind==='dragonbunny')
+  assert.ok(db,'army with dragonbunny loadout spawns a Dragon Bunny')
+  assert.ok(db.maxHp<TYPES.scout.hp,'Dragon Bunny has lower HP than Scout')
+  assert.ok(TYPES.dragonbunny.speed>TYPES.heli.speed,'Dragon Bunny is the fastest unit')
+
+  // Limited flutter flight: climbs with E, clamps at maxAlt (26m), gently glides back down
+  place(db,3000,3000)
+  assert.ok(g.command(0,{type:'drive',id:db.id}))
+  for(let i=0;i<60;i++){
+    g.command(0,{type:'input',aim:0,pitch:0,turn:0,throttle:1,strafe:0,climb:1,fire:false,altFire:false})
+    g.tick(.05)
+  }
+  assert.ok(db.alt>15&&db.alt<=TYPES.dragonbunny.maxAlt,'Dragon Bunny flutters up and caps at maxAlt')
+  const peakAlt=db.alt
+  play(g,1.2)
+  assert.ok(db.alt<peakAlt,'Dragon Bunny gently glides back down when not boosting')
+
+  // Bazooka damages enemy at range with explosive splash; fire breath scorches close enemies
+  const farFoe=own(g,1)[0]
+  const closeFoe=own(g,1)[1]
+  place(db,3000,3000); db.alt=0
+  place(farFoe,3000,3220)
+  place(closeFoe,3000,3055)
+  const farHp=farFoe.hp, closeHp=closeFoe.hp
+  assert.ok(g.command(0,{type:'input',aim:0,pitch:0,turn:0,throttle:0,strafe:0,climb:0,fire:true,altFire:true}))
+  play(g,0.2)
+  assert.ok(g.effects.some(e=>e.type==='rocket'&&e.team===0),'fires bazooka rocket')
+  assert.ok(g.effects.some(e=>e.type==='flame'&&e.team===0),'breathes close-range dragon fire')
+  assert.ok(closeFoe.hp<closeHp,'fire breath scorches very close enemy')
+
+  // Autonomous RTS mode also automatically breathes fire when enemy is very close
+  assert.ok(g.command(0,{type:'drive',id:null}))
+  place(closeFoe,3000,3045)
+  const hpBeforeAuto=closeFoe.hp
+  play(g,0.6)
+  assert.ok(closeFoe.hp<hpBeforeAuto,'autonomous Dragon Bunny breathes fire on close enemies')
+})

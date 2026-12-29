@@ -1,6 +1,6 @@
 export const LOADOUT_SLOTS=4
 export const DEFAULT_LOADOUT=['tank','scout','heavy','gun']
-export const RECOMMENDED_LOADOUT=['tank','scout','heavy','heli']
+export const RECOMMENDED_LOADOUT=['tank','scout','heli','dragonbunny']
 
 export const TYPES={
   tank:{
@@ -59,6 +59,22 @@ export const TYPES={
     maxAlt:65,
     cost:1680,seconds:21,drain:80,hp:120,speed:32,range:460,sight:1050,reload:0.45,damage:5,
     altDamage:34,altReload:6.5,altRange:520,altSplash:24
+  },
+  dragonbunny:{
+    name:'Dragon Bunny',
+    shortName:'Dragon Bunny',
+    category:'special',
+    role:'Mythic Hybrid · Cuki & Veszélyes',
+    badge:'NEW',
+    strengths:'Fastest · Low-altitude flutter flight · Bazooka + Fire Breath',
+    description:'Large half-dragon, half-bunny—very cute, very dangerous! Bounds and flutters quickly over lakes and rooftops with low health, firing an explosive bazooka from afar and scorching close enemies with dragon fire breath.',
+    abilities:['Flutters & glides over water/roofs (E/C)','Explosive Bazooka (Click / Space)','Close-range Fire Breath (Right-Click / Q)'],
+    glider:true,
+    cruiseAlt:4,
+    minAlt:0,
+    maxAlt:26,
+    cost:1440,seconds:18,drain:80,hp:78,speed:35,range:480,sight:960,reload:2.8,damage:38,splash:18,
+    flameDamage:15,flameReload:0.35,flameRange:105
   }
 }
 

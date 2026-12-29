@@ -39,6 +39,30 @@ export function shield(n){
   return '<svg viewBox="0 0 56 65" class="shield" aria-hidden="true"><defs><linearGradient id="'+id+'" x2=".35" y2="1"><stop stop-color="'+a+'"/><stop offset="1" stop-color="'+b+'"/></linearGradient></defs><path d="M1 5 28 1l27 4v27Q55 50 28 64 1 50 1 32Z" fill="#202820" stroke="#1b241f" stroke-width="2"/><path d="M3 6 28 3l25 3v26Q53 49 28 61 3 49 3 32Z" fill="url(#'+id+')" stroke="#e8dab4" stroke-width="2.3"/><path d="M6 9 28 6l22 3v22Q50 47 28 57 6 47 6 31Z" fill="none" stroke="#f8efcc" opacity=".58"/><g fill="#fff5d5">'+marks[n]+'</g><path fill="#fff" opacity=".08" d="M4 8 28 4v54Q4 47 4 32Z"/></svg>'
 }
 export function vehicle(kind){
+  if(kind==='dragonbunny'){
+    return '<svg class="vehicle" viewBox="0 0 52 34" fill="currentColor" aria-hidden="true">'
+      // Tall bunny ears (one upright, one cute flopped tip)
+      +'<path d="M26 11c-1.5-4.5-1-9 1.3-9.5 1.8-.4 2.8 3.6 2.3 8.5z"/>'
+      +'<path d="M22.5 11.5c-2.5-4-4.5-7.5-7-6.5-1.5.6-.8 3.2 1.2 4.4l-1.5 2.1c2.2.2 4.5 1.1 6.2 2.2z"/>'
+      // Spiky curled dragon tail + back spines
+      +'<path d="M18 22c-5 2-9 5.5-12 3.5-2.2-1.5-1.2-5 1.8-5.2-1.5-1.5-1-3.5 1-3.5-1.2-1.6-.2-3.3 1.8-3l2 2.4c-1.5 2-.8 4.4 2.5 3.6z"/>'
+      +'<path d="M17.5 14l-3.2-1.8 2.4 3.5-3.2-.6 2.5 3-3 .5 2.8 2z"/>'
+      // Small dragon wing
+      +'<path d="M20 17l-7-6.5 3.5 1.2-1.5-3 6 4.8z" opacity=".88"/>'
+      // Cute round bunny head & plump body
+      +'<ellipse cx="27.5" cy="14" rx="5.6" ry="5"/>'
+      +'<ellipse cx="23.5" cy="23" rx="6.2" ry="6"/>'
+      // Cute big eye sparkle cutout
+      +'<circle cx="29.6" cy="13.2" r="1.45" fill="#182523"/>'
+      +'<circle cx="30.1" cy="12.7" r=".5" fill="currentColor"/>'
+      // Fire breath flame from mouth
+      +'<path d="M33.2 15.2c3-1.4 6.5-1.6 9.8-.4-1.8 1.1-1.2 2.3 1.2 2.7-3.4 1.6-7.6 1.6-11 .2z" fill="#ff9e32"/>'
+      // Shoulder bazooka held forward
+      +'<path d="M24 20.5h18.5v3.2H24zM22 19.6l2.5 1v3l-2.5 1zM31 23.7h2.5v3H31z"/>'
+      // Feet
+      +'<ellipse cx="20.5" cy="29.5" rx="3.4" ry="1.8"/><ellipse cx="27.5" cy="29.5" rx="3.4" ry="1.8"/>'
+      +'</svg>'
+  }
   if(kind==='heli'){
     return '<svg class="vehicle" viewBox="0 0 52 34" fill="currentColor" aria-hidden="true">'
       // Sweeping overhead main rotor & mast
