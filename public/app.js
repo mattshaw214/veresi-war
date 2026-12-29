@@ -1,5 +1,5 @@
 import {BASES,SIZE,clamp,distance,height} from './world.js'
-import {TYPES,ECON,LIMIT,GUN_LIMIT,BOMB,DRONE,LOADOUT_SLOTS,DEFAULT_LOADOUT,RECOMMENDED_LOADOUT,VEHICLE_ORDER,validLoadout} from './rules.js'
+import {TYPES,ECON,LIMIT,GUN_LIMIT,BOMB,DRONE,LOADOUT_SLOTS,DEFAULT_LOADOUT,RECOMMENDED_LOADOUT,VEHICLE_ORDER,validLoadout,MARK} from './rules.js'
 import {icon,shield,vehicle} from './art.js'
 import {MapView} from './map.js'
 import {Drive} from './drive.js'
@@ -14,6 +14,17 @@ const BONUS=[
 ]
 const SHORT_NAME=Object.fromEntries(VEHICLE_ORDER.map(k=>[k,TYPES[k].shortName||TYPES[k].name]))
 const TEAM_COLOR=['#418fc1','#dc6047','#4da27b']
+const MARK_COLOR={rally:'#e5c27b',danger:'#ff5a45',meet:'#6ec8ff'}
+const MARK_LABEL={rally:'RALLY',danger:'DANGER',meet:'MEET HERE'}
+const markKindOf=mode=>typeof mode==='string'&&mode.startsWith('mark-')?mode.slice(5):null
+const vitalBars=u=>{
+  const hpFrac=clamp(u.hp/Math.max(1,u.maxHp),0,1)
+  const hpClass=hpFrac>0.5?'':hpFrac>0.25?' mid':' low'
+  const shield=u.maxShield>0
+    ?`<div class="vital shield"><span>Shield</span><i><b style="width:${Math.round(clamp((u.shield||0)/u.maxShield,0,1)*100)}%"></b></i><em>${Math.round(u.shield||0)}/${u.maxShield}</em></div>`
+    :''
+  return `<div class="vitals"><div class="vital hp${hpClass}"><span>HP</span><i><b style="width:${Math.round(hpFrac*100)}%"></b></i><em>${Math.round(u.hp)}/${u.maxHp}</em></div>${shield}</div>`
+}
 
 const delta=a=>Math.atan2(Math.sin(a),Math.cos(a))
 const lerpAngle=(a,b,t)=>delta(a+delta(b-a)*t)
@@ -478,7 +489,7 @@ let stateAt=0
 let interpState=null
 
 let selected=new Set()
-let placeMode=null // null | 'gun' | 'barrage'
+let placeMode=null // null | 'gun' | 'barrage' | 'rally' | 'mark-rally' | 'mark-danger' | 'mark-meet'
 let resultShownFor=null
 let toastTimer=null
 let copyTimer=null
@@ -1239,7 +1250,7 @@ function updateHUD(){
     if(selUnits.length){
       const u=selUnits[0]
       $('selectionTitle').textContent=`${BASES[u.team].name} · ${TYPES[u.kind].name}`
-      $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp} · Observer`
+      $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp}${u.maxShield?` · Shield ${Math.round(u.shield||0)}/${u.maxShield}`:''} · Observer`
     }else{
       $('selectionTitle').textContent='Observer mode'
       $('unitInfo').textContent=`${allMobiles.length} active vehicles on battlefield`
@@ -1253,7 +1264,7 @@ function updateHUD(){
     }else if(selUnits.length===1){
       const u=selUnits[0]
       $('selectionTitle').textContent=TYPES[u.kind].name
-      $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp}${u.reload>0?` · Reload ${u.reload.toFixed(1)}s`:' · Ready'}`
+      $('unitInfo').textContent=`HP ${u.hp}/${u.maxHp}${u.maxShield?` · Shield ${Math.round(u.shield||0)}/${u.maxShield}`:''}${u.reload>0?` · Reload ${u.reload.toFixed(1)}s`:' · Ready'}`
     }else{
       $('selectionTitle').textContent=`${selUnits.length} vehicles selected`
       const counts={}
@@ -1321,6 +1332,13 @@ function updateHUD(){
     strike.hidden=true
   }
 
+  const placingMark=markKindOf(placeMode)
+  $('marks').hidden=!!mySide.out
+  for(const btn of $('marks').querySelectorAll('[data-mark]')){
+    btn.classList.toggle('gold',placeMode==='mark-'+btn.dataset.mark)
+    btn.disabled=!!mySide.out
+  }
+
   // Bottom contextual hint
   $('hint').textContent=mySide.out
     ?'Defeated · Click or double-click any tank, or press Tab to observe remaining armies (read-only)'
@@ -1330,9 +1348,11 @@ function updateHUD(){
         ?'Click anywhere on the map to call artillery barrage · Right-click or Esc to cancel'
         :placeMode==='rally'
           ?'Click anywhere on the map to set the rally station for this spawn point · Right-click or Esc to cancel'
-          :selUnits.length>0
-            ?'Right-click to move or attack · H to hold · Tab to drive · Double-click a tank to take the wheel'
-            :'Click a controlled point to produce there · R or right-click to set rally · Click/drag tanks · A for all'
+          :placingMark
+            ?`Click the map to place a ${MARK_LABEL[placingMark].toLowerCase()} marker for allies · Right-click or Esc to cancel`
+            :selUnits.length>0
+              ?'Right-click to move or attack · H to hold · Tab to drive · Double-click a tank to take the wheel'
+              :'Click a controlled point to produce there · 1/2/3 to mark for allies · R or right-click to set rally · Click/drag tanks · A for all'
 
   // Driver / Observer 3D HUD
   const active3D=currState.driving??(mySide.out?spectateId:null)
@@ -1352,10 +1372,10 @@ function updateHUD(){
           ?`Bazooka ${u.reload>0?`${u.reload.toFixed(1)}s`:'Ready'} · Fire Breath Ready`
           :(u.reload>0?`Reload ${u.reload.toFixed(1)}s`:'Cannon ready')
       $('driver').innerHTML=observing
-        ?`${shield(u.team)}<div><h2>OBSERVER · ${BASES[u.team].name} ${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h${altTxt} · Read-only</small></div>`
+        ?`${shield(u.team)}<div class="copy"><h2>OBSERVER · ${BASES[u.team].name} ${TYPES[u.kind].name}</h2><small>${kmh} km/h${altTxt} · Read-only</small>${vitalBars(u)}</div>`
         :flying&&myDrone
-          ?`${shield(team)}<div><h2>KAMIKAZE DRONE</h2><small>Alt ${Math.max(4,Math.round(myDrone.y-height(myDrone.x,myDrone.z)))}m · ${Math.max(0,myDrone.left??0).toFixed(1)}s left · Tank HP ${u.hp}/${u.maxHp}</small></div>`
-          :`${shield(team)}<div><h2>${TYPES[u.kind].name}</h2><small>HP ${u.hp}/${u.maxHp} · ${kmh} km/h${altTxt} · ${weapTxt}</small></div>`
+          ?`${shield(team)}<div class="copy"><h2>KAMIKAZE DRONE</h2><small>Alt ${Math.max(4,Math.round(myDrone.y-height(myDrone.x,myDrone.z)))}m · ${Math.max(0,myDrone.left??0).toFixed(1)}s left</small>${vitalBars(u)}</div>`
+          :`${shield(team)}<div class="copy"><h2>${TYPES[u.kind].name}</h2><small>${kmh} km/h${altTxt} · ${weapTxt}</small>${vitalBars(u)}</div>`
       if(!observing){
         const bombs=currState.bombs??0
         const bombCd=currState.bombCooldown??0
@@ -1471,7 +1491,7 @@ function renderInfoModal(){
   const activeDeck=new Set(currState.loadout||DEFAULT_LOADOUT)
   $('infoUnits').innerHTML=`
     <table class="info-table">
-      <thead><tr><th>Unit</th><th class="num">Draw</th><th class="num">Total</th><th class="num">Time</th><th class="num">HP</th><th class="num">Speed</th><th class="num">Range</th><th class="num">Sight</th><th class="num">Weapons</th></tr></thead>
+      <thead><tr><th>Unit</th><th class="num">Draw</th><th class="num">Total</th><th class="num">Time</th><th class="num">HP</th><th class="num">Shield</th><th class="num">Speed</th><th class="num">Range</th><th class="num">Sight</th><th class="num">Weapons</th></tr></thead>
       <tbody>
         ${VEHICLE_ORDER.map(k=>{const t=TYPES[k];const weap=t.flameDamage?`${t.damage} Bzk + Fire`:t.altDamage?`${t.damage}/${t.reload}s + ${t.altDamage} Rkt`:`${t.damage} / ${t.reload}s`;return `<tr>
           <td><strong>${t.name}</strong>${activeDeck.has(k)?' <span class="pill good">Deck</span>':''}</td>
@@ -1479,6 +1499,7 @@ function renderInfoModal(){
           <td class="num">${t.cost}</td>
           <td class="num">${t.seconds}s</td>
           <td class="num">${t.hp}</td>
+          <td class="num">${t.shield||'—'}</td>
           <td class="num">${t.speed?`${t.speed} m/s${t.air?' (Air)':t.glider?' (Glide)':''}`:'Fixed'}</td>
           <td class="num">${Math.max(t.range,t.altRange||0)}m</td>
           <td class="num">${t.sight}m</td>
@@ -1578,6 +1599,11 @@ function renderDriveLabels(labels,state){
       if(!tok)continue
       text=`${tok.kind==='bomb'?'BOMB':'DRONE'} · ${Math.round(item.distance)}m`
       color=tok.kind==='bomb'?'#ffae2b':'#47ddff'
+    }else if(typeof item.id==='string'&&item.id.startsWith('m')){
+      const mark=(state.markers||[]).find(t=>t.id===Number(item.id.slice(1)))
+      if(!mark)continue
+      text=`${MARK_LABEL[mark.kind]||'MARK'} · ${Math.round(item.distance)}m`
+      color=MARK_COLOR[mark.kind]||'#e5c27b'
     }else{
       const u=state.units.find(v=>v.id===item.id)
       if(!u)continue
@@ -2021,6 +2047,14 @@ $('strike').addEventListener('click',()=>{
   updateHUD()
 })
 
+$('marks').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-mark]')
+  if(!btn||btn.disabled)return
+  const mode='mark-'+btn.dataset.mark
+  placeMode=placeMode===mode?null:mode
+  updateHUD()
+})
+
 $('again').addEventListener('click',()=>{
   if(!seat||seat.team!==seat.host)return
   send({type:'start'})
@@ -2127,6 +2161,29 @@ mapCanvas.addEventListener('pointerdown',e=>{
       placeMode=null
       updateHUD()
       return
+    }
+    const placing=markKindOf(placeMode)
+    if(placing){
+      const owned=(currState.markers||[]).filter(m=>m.team===seat.team).length
+      if(owned>=MARK.cap){
+        toast('Marker limit reached. Click an existing marker to clear it.')
+        return
+      }
+      const tx=clamp(world.x,0,SIZE),tz=clamp(world.z,0,SIZE)
+      send({type:'mark',kind:placing,x:Math.round(tx),z:Math.round(tz)})
+      map.addPing(tx,tz,MARK_COLOR[placing],'mark')
+      placeMode=null
+      updateHUD()
+      return
+    }
+    if(!currState.sides[seat.team]?.out){
+      const unitHit=map.pickUnit(interpState||currState,sx,sy)
+      const markHit=!unitHit&&map.pickMarker(interpState||currState,sx,sy)
+      if(markHit){
+        send({type:'unmark',id:markHit.id})
+        toast(`${MARK_LABEL[markHit.kind]||'Marker'} cleared`,1400)
+        return
+      }
     }
 
     dragKind='box'
@@ -2410,6 +2467,12 @@ window.addEventListener('keydown',e=>{
     }
     if(e.code==='KeyB'&&seat.team===1&&!currState.sides[1].out&&currState.barrage<=0){
       placeMode=placeMode==='barrage'?null:'barrage'
+      updateHUD()
+    }
+    const markHotkey={Digit1:'rally',Digit2:'danger',Digit3:'meet',Numpad1:'rally',Numpad2:'danger',Numpad3:'meet'}[e.code]
+    if(markHotkey){
+      const mode='mark-'+markHotkey
+      placeMode=placeMode===mode?null:mode
       updateHUD()
     }
   }

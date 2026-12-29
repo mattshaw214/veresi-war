@@ -359,6 +359,7 @@ export class Drive {
     this.geometry=new Map()
     this.pickups=new Map()
     this.drones=new Map()
+    this.markers=new Map()
     this.pickupAssets={
       coreGeo:new T.OctahedronGeometry(2.5,0),
       ringGeo:new T.TorusGeometry(3.8,0.32,8,28),
@@ -370,6 +371,18 @@ export class Drive {
       droneRingMat:new T.MeshBasicMaterial({color:0xc4faff,transparent:true,opacity:0.95}),
       droneBeamMat:new T.MeshBasicMaterial({color:0x4ce0ff,transparent:true,opacity:0.34,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending})
     }
+    this.markerAssets={
+      beamGeo:new T.CylinderGeometry(0.55,2.4,120,14,1,true),
+      ringGeo:new T.TorusGeometry(5.4,0.38,8,28),
+      tipGeo:new T.OctahedronGeometry(2.8,0),
+      rallyBeam:new T.MeshBasicMaterial({color:0xe5c27b,transparent:true,opacity:0.38,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending}),
+      dangerBeam:new T.MeshBasicMaterial({color:0xff5a45,transparent:true,opacity:0.4,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending}),
+      meetBeam:new T.MeshBasicMaterial({color:0x6ec8ff,transparent:true,opacity:0.38,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending}),
+      rallyTip:new T.MeshStandardMaterial({color:0xf0d48a,emissive:0xc8962e,emissiveIntensity:1.15,roughness:0.28,metalness:0.35}),
+      dangerTip:new T.MeshStandardMaterial({color:0xff8b78,emissive:0xc43b2e,emissiveIntensity:1.2,roughness:0.28,metalness:0.3}),
+      meetTip:new T.MeshStandardMaterial({color:0xb7e6ff,emissive:0x2f8fc4,emissiveIntensity:1.15,roughness:0.28,metalness:0.35})
+    }
+    this.markerAssets.ringGeo.rotateX(Math.PI/2)
     this.droneAssets={
       bodyGeo:new T.BoxGeometry(1.5,0.45,2.4),
       wingGeo:new T.BoxGeometry(3.4,0.14,0.6),
@@ -551,6 +564,38 @@ export class Drive {
       }
     }
   }
+  syncMarkers(state) {
+    const seen=new Set()
+    const look=kind=>kind==='danger'?['dangerBeam','dangerTip']:kind==='rally'?['rallyBeam','rallyTip']:['meetBeam','meetTip']
+    for(const mark of state.markers||[]) {
+      seen.add(mark.id)
+      let g=this.markers.get(mark.id)
+      if(!g) {
+        const [beamKey,tipKey]=look(mark.kind)
+        g=new T.Group()
+        const beam=new T.Mesh(this.markerAssets.beamGeo,this.markerAssets[beamKey])
+        beam.position.y=60
+        const ring=new T.Mesh(this.markerAssets.ringGeo,this.markerAssets[beamKey])
+        ring.position.y=0.4
+        const tip=new T.Mesh(this.markerAssets.tipGeo,this.markerAssets[tipKey])
+        tip.position.y=118
+        g.add(beam,ring,tip)
+        g.userData={tip,ring}
+        this.scene.add(g)
+        this.markers.set(mark.id,g)
+      }
+      const gy=surfaceHeight(mark.x,mark.z,state.craters)
+      g.position.set(mark.x,gy,mark.z)
+      g.userData.tip.rotation.y=state.time*1.6+mark.id
+      g.userData.ring.rotation.z=state.time*0.8
+    }
+    for(const [id,g] of this.markers) {
+      if(!seen.has(id)) {
+        this.scene.remove(g)
+        this.markers.delete(id)
+      }
+    }
+  }
   syncDrones(state) {
     const seen=new Set()
     for(const d of state.drones||[]) {
@@ -645,6 +690,7 @@ export class Drive {
     this.effects.begin(camera)
     this.syncPickups(state)
     this.syncDrones(state)
+    this.syncMarkers(state)
     const labels=[],active=new Set(),p=new T.Vector3()
     const project=(obj,id,elevation,distance)=>{
       p.set(obj.x,height(obj.x,obj.z)+elevation,obj.z).project(camera)
@@ -667,6 +713,10 @@ export class Drive {
     for(const tok of state.pickups||[]) {
       const d=Math.sqrt(sqDist(focus,tok))
       if(d<950)project(tok,'k'+tok.id,10.5,d)
+    }
+    for(const mark of state.markers||[]) {
+      const d=Math.sqrt(sqDist(focus,mark))
+      if(d<2200)project(mark,'m'+mark.id,108,d)
     }
     // Compute exact projected 3D ballistic impact point matching server traceManualShot()
     this.lastImpact=!myDrone&&u?this.computeImpact(state,u,pitch,camera):null

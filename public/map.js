@@ -8,6 +8,11 @@ const ATLAS_MW=ATLAS_W/ATLAS_SCALE,ATLAS_MH=ATLAS_H/ATLAS_SCALE
 const FOG_SIZE=240
 const TEAM_FILL=['#3388c2','#cf4e3c','#3a966e']
 const TEAM_LIGHT=['#7cc0ec','#f29282','#7fd1aa']
+export const MARK_LOOK={
+  rally:{color:'#e5c27b',label:'RALLY'},
+  danger:{color:'#ff5a45',label:'DANGER'},
+  meet:{color:'#6ec8ff',label:'MEET'}
+}
 
 export class MapView{
   constructor(canvas){
@@ -110,6 +115,17 @@ export class MapView{
     return best
   }
 
+  pickMarker(state,sx,sy){
+    if(!state)return null
+    let best=null,bestD=20
+    for(const m of state.markers||[]){
+      const p=this.worldToScreen(m.x,m.z)
+      const d=Math.hypot(p.x-sx,p.y-sy)
+      if(d<bestD){bestD=d;best=m}
+    }
+    return best
+  }
+
   pickPoint(state,sx,sy,filter=null){
     if(!state)return -1
     let best=-1,bestD=28
@@ -179,6 +195,7 @@ export class MapView{
     if(state){
       this.drawPointMarkers(ctx,state,myTeam,now)
       if(!state.sides[myTeam]?.out)this.drawRallyFlags(ctx,state,myTeam,mode)
+      this.drawTacticalMarkers(ctx,state,mode)
       this.drawPickupsAndDrones(ctx,state,now)
       this.drawUnits(ctx,state,myTeam,selected)
     }else{
@@ -426,6 +443,51 @@ export class MapView{
     if(mode==='rally'&&this.cursorWorld){
       drawFlag(this.cursorWorld.x,this.cursorWorld.z,'SET RALLY',0.85)
     }
+  }
+
+  drawTacticalMarkers(ctx,state,mode){
+    const drawMark=(x,z,kind,alpha=1)=>{
+      const look=MARK_LOOK[kind]||MARK_LOOK.meet
+      const pos=this.worldToScreen(x,z)
+      ctx.save()
+      ctx.globalAlpha=alpha
+      ctx.beginPath()
+      ctx.arc(pos.x,pos.y,7,0,Math.PI*2)
+      ctx.fillStyle='rgba(16,24,20,0.92)'
+      ctx.fill()
+      ctx.strokeStyle=look.color
+      ctx.lineWidth=2.2
+      ctx.stroke()
+      ctx.strokeStyle=look.color
+      ctx.lineWidth=2
+      ctx.beginPath()
+      ctx.moveTo(pos.x,pos.y);ctx.lineTo(pos.x,pos.y-22)
+      ctx.stroke()
+      ctx.fillStyle=look.color
+      ctx.beginPath()
+      if(kind==='danger'){
+        ctx.moveTo(pos.x,pos.y-24);ctx.lineTo(pos.x+8,pos.y-16);ctx.lineTo(pos.x,pos.y-8);ctx.lineTo(pos.x-8,pos.y-16)
+      }else if(kind==='meet'){
+        ctx.arc(pos.x,pos.y-18,6,0,Math.PI*2)
+      }else{
+        ctx.moveTo(pos.x,pos.y-22);ctx.lineTo(pos.x+14,pos.y-16);ctx.lineTo(pos.x,pos.y-10)
+      }
+      ctx.closePath()
+      ctx.fill()
+      ctx.font='700 10px Barlow, sans-serif'
+      const tw=ctx.measureText(look.label).width
+      ctx.fillStyle='rgba(14,24,22,0.86)'
+      this.roundRect(ctx,pos.x-tw/2-5,pos.y+10,tw+10,16,3)
+      ctx.fill()
+      ctx.fillStyle=look.color
+      ctx.textAlign='center'
+      ctx.textBaseline='middle'
+      ctx.fillText(look.label,pos.x,pos.y+18.5)
+      ctx.restore()
+    }
+    for(const m of state.markers||[])drawMark(m.x,m.z,m.kind)
+    const preview=typeof mode==='string'&&mode.startsWith('mark-')?mode.slice(5):null
+    if(preview&&this.cursorWorld)drawMark(this.cursorWorld.x,this.cursorWorld.z,preview,0.8)
   }
 
   drawQueuedGuns(ctx,state,team){
@@ -976,15 +1038,27 @@ export class MapView{
       ctx.restore()
       }
 
-      // Health bar if damaged or selected
-      if(u.hp<u.maxHp||isSel||isHover){
+      // Health bar if damaged or selected; shield sits just above it
+      const showHp=u.hp<u.maxHp||isSel||isHover
+      const showShield=(u.maxShield||0)>0&&((u.shield??u.maxShield)<u.maxShield||isSel||isHover)
+      if(showHp||showShield){
         const bw=Math.max(22,sz*2.3),bh=4
-        const frac=clamp(u.hp/u.maxHp,0,1)
-        const by=-sz-11
-        ctx.fillStyle='rgba(14,20,17,0.85)'
-        ctx.fillRect(-bw/2-1,by-1,bw+2,bh+2)
-        ctx.fillStyle=frac>0.5?'#6cd07d':frac>0.25?'#e8b84b':'#e25241'
-        ctx.fillRect(-bw/2,by,bw*frac,bh)
+        let by=-sz-11
+        if(showHp){
+          const frac=clamp(u.hp/u.maxHp,0,1)
+          ctx.fillStyle='rgba(14,20,17,0.85)'
+          ctx.fillRect(-bw/2-1,by-1,bw+2,bh+2)
+          ctx.fillStyle=frac>0.5?'#6cd07d':frac>0.25?'#e8b84b':'#e25241'
+          ctx.fillRect(-bw/2,by,bw*frac,bh)
+          by-=7
+        }
+        if(showShield){
+          const frac=clamp((u.shield||0)/u.maxShield,0,1)
+          ctx.fillStyle='rgba(14,20,17,0.85)'
+          ctx.fillRect(-bw/2-1,by-1,bw+2,bh+2)
+          ctx.fillStyle='#6ec8ff'
+          ctx.fillRect(-bw/2,by,bw*frac,bh)
+        }
       }
 
       ctx.restore()
@@ -1134,6 +1208,23 @@ export class MapView{
       }
     }
     ctx.restore()
+
+    for(const m of state.markers||[]){
+      const mx=rx(m.x),mz=rz(m.z)
+      if(mx<-14||mz<-14||mx>w+14||mz>h+14)continue
+      const look=MARK_LOOK[m.kind]||MARK_LOOK.meet
+      ctx.save()
+      ctx.translate(mx,mz)
+      ctx.fillStyle=look.color
+      ctx.strokeStyle='#111a16'
+      ctx.lineWidth=2
+      ctx.beginPath()
+      ctx.moveTo(0,-8);ctx.lineTo(7,0);ctx.lineTo(0,8);ctx.lineTo(-7,0)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.restore()
+    }
 
     // Visible pickup tokens on radar
     for(const tok of state.pickups||[]){
